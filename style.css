@@ -1,0 +1,7 @@
+/* Plot detector (v1.9.0) — Host Extension Menu Styling */
+#pd-ext-menu-item {
+  align-items: center;
+}
+#pd-ext-settings-drawer .menu_button {
+  cursor: pointer;
+}
