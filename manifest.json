@@ -1,0 +1,13 @@
+{
+  "display_name": "Plot detector",
+  "loading_order": 15,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "generate_interceptor": "PlotDetector_InterceptGeneration",
+  "author": "Rae",
+  "version": "1.9.0",
+  "homePage": "https://github.com/your-username/ST-Plot-Detector",
+  "auto_update": true
+}
