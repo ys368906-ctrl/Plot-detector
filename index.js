@@ -1,7 +1,7 @@
 /**
  * Plot detector (SillyTavern Native Git Extension & TavernHelper Dual-Runtime)
  * Author: Rae
- * Version: 1.9.0
+ * Version: 2.0.0
  */
 (function () {
   "use strict";
@@ -474,7 +474,7 @@
         wrap.id = "pd-ext-settings-drawer";
         wrap.className = "inline-drawer";
         wrap.innerHTML = `<div class="inline-drawer-toggle inline-drawer-header">
-            <b>Plot detector (v1.9.0)</b>
+            <b>Plot detector (v2.0.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
           </div>
           <div class="inline-drawer-content" style="padding:8px 4px">
@@ -500,7 +500,7 @@
  * 作者：Rae
  * SillyTavern 全局脚本 / 原生扩展
  * UI：INS-inspired minimal editor
- * 版本：1.9.0
+ * 版本：2.0.0
  */
 
 const CFG = {
@@ -2396,6 +2396,11 @@ async function callAI(system, user, kind, overrideChannelId = "") {
         : "API 返回为空（请检查模型连接、酒馆预设或最大回复 Token 设置）");
     }
     ok = true; return text;
+  } catch (apiErr) {
+    if (typeof pdLog === "function") {
+      try { pdLog("error", `API·${kind || "调用"}`, `[${chLabel}] ${apiErr?.message || apiErr}`); } catch {}
+    }
+    throw apiErr;
   } finally {
     const ms = Date.now() - t0;
     const hasExact = Number.isFinite(exactIn) && exactIn > 0;
@@ -4201,7 +4206,7 @@ function openStudio() {
   overlay.id = "cs-overlay";
   overlay.style.cssText = "position:fixed;inset:0;height:100dvh;z-index:999999;background:rgba(34,31,28,.34);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:10px;";
   overlay.innerHTML = `<style>${CSS}</style><section id="cs-root" role="dialog" aria-modal="true">
-    <header class="cs-head"><div class="pd-head-top"><div style="min-width:0;flex:1"><div class="cs-title">Plot detector</div></div><button class="cs-close" data-act="close" aria-label="关闭">×</button></div><div class="cs-sub pd-head-meta" id="pd-head-sub"><span class="pd-head-tag is-ver">版本 1.9.0</span></div>
+    <header class="cs-head"><div class="pd-head-top"><div style="min-width:0;flex:1"><div class="cs-title">Plot detector</div></div><button class="cs-close" data-act="close" aria-label="关闭">×</button></div><div class="cs-sub pd-head-meta" id="pd-head-sub"><span class="pd-head-tag is-ver">版本 2.0.0</span></div>
     <nav class="cs-tabs">${TABS.map(([k, n]) => `<button class="cs-tab" data-tab="${k}">${n}</button>`).join("")}</nav>
     <div id="pd-live-bar" style="display:none"></div></header>
     <main class="cs-body" id="cs-content"></main></section>`;
@@ -6359,7 +6364,7 @@ openStudio = () => {
   });
 };
 
-// ======== Plot detector 1.8.1 扩展包 ========
+// ======== Plot detector 2.0.0 扩展包 ========
 const HOST_WIN = UI_DOC.defaultView || window;
 // 移动端交互增强：适配刘海/底部安全区，减少连续点击误触，不改变桌面布局。
 try {
@@ -8400,7 +8405,7 @@ function extractPngTextChunk(pngBuffer, keyword) {
 async function exportRecipePng() {
   const plan = resolvePlan(), rules = ruleSets(plan), t = data.settings.theme || DEFAULT_THEME;
   const recipe = {
-    pd_recipe: "1.9.0",
+    pd_recipe: "2.0.0",
     exportedAt: new Date().toISOString(),
     planName: plan.name,
     styles: data.styles,
@@ -8515,7 +8520,7 @@ async function exportRecipePng() {
   ctx.fillRect(96, 106, 72, 8);
   ctx.fillStyle = t.muted || "#8c857e";
   ctx.font = "600 22px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
-  ctx.fillText("PLOT DETECTOR 1.9.0 · 审稿配方卡 (PNG 元数据直导)", 96, 152);
+  ctx.fillText("PLOT DETECTOR 2.0.0 · 审稿配方卡 (PNG 元数据直导)", 96, 152);
   ctx.fillStyle = t.text || "#2f2c2a";
   ctx.font = "bold 52px Georgia,'Songti SC',serif";
   ctx.fillText((plan.style?.name || plan.name || "默认审稿配方").slice(0, 18), 96, 230);
@@ -14799,7 +14804,7 @@ function refreshStudioHeader() {
     const liveBanTag = F("liveBan")
       ? `<span class="pd-head-tag is-on"><i class="pd-head-dot"></i>生成实时检词</span>`
       : "";
-    subEl.innerHTML = `<span class="pd-head-tag is-ver">版本 1.9.0</span>`
+    subEl.innerHTML = `<span class="pd-head-tag is-ver">版本 2.0.0</span>`
       + `<span class="pd-head-tag">${simple ? "极简模式" : "专业模式"}</span>`
       + `<span class="pd-head-tag">${esc(charLabel)}</span>`
       + liveBanTag
@@ -18798,7 +18803,7 @@ openStudio = () => {
 
 
 // =========================================================================
-// 【Plot detector 1.9.0 · 四维叙事账本记忆扩展引擎与可视化工作台】
+// 【Plot detector 2.0.0 · 四维叙事账本记忆扩展引擎与可视化工作台】
 // L1~L3 金字塔卷宗 + 楼层水位线可回滚状态账本 + 在场感知关系羁绊结 + 剧情时间轴 + 动态宏总线
 // =========================================================================
 let omniMacroDrawerOpen = false;
@@ -19076,11 +19081,11 @@ function renderOmniMemoryLedgerCard(simple = false) {
       <div class="cs-grid">
         <div>
           <label style="margin-top:2px">客观状态账本（每行：主体.属性 = 当前值）</label>
-          <textarea id="pd-omni-state-box" style="min-height:92px" placeholder="例如：&#10;主角.伤势 = 左肋旧伤未愈&#10;密信 = 藏于琴匣夹层">${esc(stateText)}</textarea>
+          <textarea id="pd-omni-state-box" style="min-height:92px" placeholder="">${esc(stateText)}</textarea>
         </div>
         <div>
           <label style="margin-top:2px">人物羁绊结（角色A & 角色B | 定位 | 心结 | 约定）</label>
-          <textarea id="pd-omni-bonds-box" style="min-height:92px" placeholder="例如：&#10;陈错 & 裴氏 | 互相试探 | 旧案隐情 | 三日后西市交接">${esc(bondsText)}</textarea>
+          <textarea id="pd-omni-bonds-box" style="min-height:92px" placeholder="">${esc(bondsText)}</textarea>
         </div>
       </div>
       ${acts(
@@ -19130,7 +19135,7 @@ function renderOmniMemoryLedgerCard(simple = false) {
           <span class="cs-pill">${ledgerEntries.length} 项生效中</span>
         </div>
         <p class="cs-muted" style="margin:0 0 5px">每行一条 <code>主体.属性 = 当前值</code>（伤势/持有物/方位/契约），无宽表格式噪音。</p>
-        <textarea id="pd-omni-state-box" style="min-height:125px" placeholder="主角.左肋伤势 = 已敷药包扎，忌动重兵刃&#10;青铜虎符 = 暂由主角贴身收存&#10;当前落脚处 = 洛阳城南驿馆">${esc(stateText)}</textarea>
+        <textarea id="pd-omni-state-box" style="min-height:125px" placeholder="">${esc(stateText)}</textarea>
       </div>
       <div class="cs-item" style="background:var(--cs-bg)">
         <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
@@ -19138,7 +19143,7 @@ function renderOmniMemoryLedgerCard(simple = false) {
           <span class="cs-pill">在场激活 ${activeBondCnt} / 共 ${st.bondGraph.length} 组</span>
         </div>
         <p class="cs-muted" style="margin:0 0 5px">每行 <code>角色A & 角色B | 关系定位 | 心结张力 | 约定</code>，不在场角色自动休眠省流。</p>
-        <textarea id="pd-omni-bonds-box" style="min-height:125px" placeholder="陈错 & 师兄 | 同门生隙 | 旧年师门悬案分歧 | 约好秋猎后对质">${esc(bondsText)}</textarea>
+        <textarea id="pd-omni-bonds-box" style="min-height:125px" placeholder="">${esc(bondsText)}</textarea>
       </div>
     </div>
 
@@ -19189,7 +19194,7 @@ function resolvePdMemoryMacroPath(pathExpr = "") {
 function registerPlotDetectorPublicMemoryBus() {
   const api = {
     _inst: PD_INSTANCE_ID,
-    version: "1.9.0",
+    version: "2.0.0",
     getSnapshot: () => {
       const st = ensureOmniMemoryLedger();
       return {
@@ -19400,9 +19405,1881 @@ try { HOST_WIN.PD_OpenStudio = openStudio; globalThis.PD_OpenStudio = openStudio
 
 if (typeof appendInexistentScriptButtons==="function") appendInexistentScriptButtons([{name:BTN_OPEN,visible:true}]);
 eventOn(getButtonEvent(BTN_OPEN),openStudio);
-console.info("[Plot detector] 1.9.0 已加载。可通过扩展菜单、魔法棒菜单、悬浮球或 QR 按钮打开面板。", {
+console.info("[Plot detector] 2.0.0 已加载。可通过扩展菜单、魔法棒菜单、悬浮球或 QR 按钮打开面板。", {
   scriptFrame: typeof getIframeName === "function" ? getIframeName() : "native-extension",
   hostDocument: UI_DOC === document ? "current" : "parent"
 });
+
+
+// =========================================================================
+// 【Plot detector v2.0.0 核心升级模块】
+// 1. 清除四维账本占位示例文字
+// 2. 全自动无感拾取楼层摘要（含延迟写回补扫与编辑/切页实时同步）
+// 3. 实时运行诊断日志与图文/截图问题反馈中心
+// 4. 双语卡括号对白精准识别与 ⟦P…⟧ 占位符物理硬锁死（覆盖全文校对/秒修/划词）
+// 5. 小意段评晋江式段尾微章、锚句高亮、流式无闪烁协议、段尾+评与手账收藏
+// =========================================================================
+var pdLog;
+(() => {
+  const PD_VER_20 = "2.0.0";
+
+  // -------- 0. 默认配置扩展与老配置平滑迁移 --------
+  Object.assign(DEFAULT_DATA.settings, {
+    memAutoExtractOn: true,
+    memSmartSniff: true,
+    memExtractTags: "summary, 摘要, 总结, 剧情摘要",
+    bilingualParenSafe: true,
+    quoteLockMode: "hard_bilingual",
+    xiaoyiFold: "jj_badge",
+    xiaoyiParaTrigger: true,
+    xiaoyiQuoteHl: true,
+    feedbackWebhookUrl: ""
+  });
+
+  if (!data.settings._upgradedV20Release) {
+    data.settings._upgradedV20Release = true;
+    data.settings.memAutoExtractOn = data.settings.memAutoExtractOn !== false;
+    data.settings.memSmartSniff = data.settings.memSmartSniff !== false;
+    if (!data.settings.memExtractTags || data.settings.memExtractTags === "summary, 摘要") {
+      data.settings.memExtractTags = "summary, 摘要, 总结, 剧情摘要";
+    }
+    data.settings.bilingualParenSafe = data.settings.bilingualParenSafe !== false;
+    if (!["hard_bilingual", "hard_all", "soft"].includes(data.settings.quoteLockMode)) {
+      data.settings.quoteLockMode = "hard_bilingual";
+    }
+    if (!data.settings.xiaoyiFold || data.settings.xiaoyiFold === "teaser") {
+      data.settings.xiaoyiFold = "jj_badge";
+    }
+    if (data.settings.xiaoyiParaTrigger === undefined) data.settings.xiaoyiParaTrigger = true;
+    if (data.settings.xiaoyiQuoteHl === undefined) data.settings.xiaoyiQuoteHl = true;
+    if (typeof data.settings.feedbackWebhookUrl !== "string") data.settings.feedbackWebhookUrl = "";
+  }
+
+  const drawerHeader = UI_DOC.querySelector("#pd-ext-settings-drawer .inline-drawer-header b");
+  if (drawerHeader) drawerHeader.textContent = `Plot detector (v${PD_VER_20})`;
+
+  // -------- 1. 实时运行日志与图文问题反馈引擎 --------
+  const RTLOG_KEY = STORE_KEY + "_rtlogs_v20";
+  let pdLogs = (() => {
+    try {
+      const arr = JSON.parse(safeStorageGet(RTLOG_KEY) || "[]");
+      return Array.isArray(arr) ? arr.filter(x => x && typeof x === "object").slice(-160) : [];
+    } catch { return []; }
+  })();
+  let pdUnreadErrors = 0;
+  let pdLogFilterLv = "all";
+  let pdLogSearch = "";
+  let pdLogSaveTimer = null;
+  let pdFeedbackDraft = {
+    category: "bug",
+    text: "",
+    includeLogs: true,
+    webhookOpen: false,
+    sending: false,
+    images: []
+  };
+
+  function redactSecrets(str) {
+    return String(str ?? "")
+      .replace(/Bearer\s+[A-Za-z0-9._\-]{8,}/gi, "Bearer [已脱敏]")
+      .replace(/\bsk-[A-Za-z0-9._\-]{10,}\b/g, "sk-[已脱敏]")
+      .replace(/([?&](?:key|api_key|token|access_token)=)[^&\s]+/gi, "$1[已脱敏]");
+  }
+
+  pdLog = function (lv = "info", tag = "系统", msg = "", detail = "") {
+    const cleanMsg = redactSecrets(String(msg ?? "").trim());
+    if (!cleanMsg) return;
+    const normLv = lv === "error" ? "error" : (lv === "warn" || lv === "warning") ? "warn" : (lv === "ok" || lv === "success") ? "ok" : "info";
+    const cleanDet = redactSecrets(typeof detail === "string" ? detail : (detail ? JSON.stringify(detail, null, 2) : "")).trim().slice(0, 2200);
+    const now = Date.now();
+    const prev = pdLogs[pdLogs.length - 1];
+    if (prev && prev.lv === normLv && prev.tag === tag && prev.msg === cleanMsg && now - (prev.ts || 0) < 2000) {
+      prev.cnt = (prev.cnt || 1) + 1;
+      prev.ts = now;
+      if (cleanDet && !prev.detail) prev.detail = cleanDet;
+    } else {
+      const ckLabel = tryCall(() => formatShortChatLabel(chatKey()), "");
+      pdLogs.push({
+        id: "lg_" + uid(),
+        ts: now,
+        lv: normLv,
+        tag: String(tag || "运行").slice(0, 20),
+        msg: cleanMsg.slice(0, 600),
+        detail: cleanDet,
+        chat: ckLabel,
+        cnt: 1
+      });
+      if (pdLogs.length > 260) pdLogs = pdLogs.slice(-260);
+    }
+    if (normLv === "error" && activeTab !== "logs") {
+      pdUnreadErrors = Math.min(99, pdUnreadErrors + 1);
+      tryCall(() => refreshStudioHeader(), null);
+    }
+    clearTimeout(pdLogSaveTimer);
+    pdLogSaveTimer = setTimeout(() => {
+      tryCall(() => safeStorageSet(RTLOG_KEY, JSON.stringify(pdLogs.slice(-120))), null);
+    }, 400);
+    if (modalNode && activeTab === "logs" && !UI_DOC.activeElement?.matches?.("textarea,input,select")) {
+      tryCall(() => renderTab(), null);
+    }
+  };
+
+  const _toastV19 = toast;
+  toast = function (msg, type = "info") {
+    const clean = String(msg ?? "").trim();
+    if (clean && (type === "error" || type === "warning" || /失败|异常|拦截|放弃覆盖|超时|冲突|已满|未识别/.test(clean))) {
+      pdLog(type === "error" ? "error" : "warn", activeTaskLabel || "运行提示", clean);
+    }
+    return _toastV19(msg, type);
+  };
+
+  const _enqueueV19 = enqueue;
+  enqueue = function (label, fn) {
+    return _enqueueV19(label, async () => {
+      const t0 = Date.now();
+      try {
+        const res = await fn();
+        pdLog("ok", label || "任务", `「${label}」执行完成（${Date.now() - t0} ms）`);
+        return res;
+      } catch (err) {
+        pdLog("error", label || "任务异常", `${err?.message || err}`, err?.stack || "");
+        throw err;
+      }
+    });
+  };
+
+  function onGlobalRuntimeErr(ev) {
+    if (!isScriptAlive()) return;
+    const errObj = ev?.reason || ev?.error;
+    const msg = String(errObj?.message || ev?.message || errObj || "").trim();
+    const stack = String(errObj?.stack || ev?.filename || "").trim();
+    if (!msg) return;
+    if (ev?.type === "error" && stack && !/Plot|pd-|cs-|index\.js|eval|anonymous/i.test(stack + msg)) return;
+    pdLog("error", "脚本异常", msg, stack);
+  }
+  try {
+    SCRIPT_WIN.addEventListener("error", onGlobalRuntimeErr);
+    SCRIPT_WIN.addEventListener("unhandledrejection", onGlobalRuntimeErr);
+  } catch {}
+
+  const _updateModalLiveBar0 = updateModalLiveBar;
+  updateModalLiveBar = function () {
+    _updateModalLiveBar0();
+    if (!modalNode) return;
+    const bar = modalNode.querySelector("#pd-live-bar");
+    if (!bar || bar.style.display === "none") return;
+    if ((liveNoticeState.type === "error" || liveNoticeState.type === "warning") && activeTab !== "logs" && !bar.querySelector('[data-act="pd-goto-logs"]')) {
+      const dismissBtn = bar.querySelector('[data-act="pd-live-dismiss"]');
+      const jumpBtn = UI_DOC.createElement("button");
+      jumpBtn.type = "button";
+      jumpBtn.dataset.act = "pd-goto-logs";
+      jumpBtn.textContent = "查看日志";
+      jumpBtn.style.cssText = "background:color-mix(in srgb,currentColor 12%,transparent);color:inherit;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:7px;padding:2px 9px;font-size:11px;font-weight:600;white-space:nowrap";
+      if (dismissBtn) bar.insertBefore(jumpBtn, dismissBtn);
+      else bar.appendChild(jumpBtn);
+    }
+  };
+
+  // -------- 2. 全自动无感拾取楼层摘要（支持宽口径识别 + 延迟异步补扫 + 编辑同步） --------
+  const SMART_SUMMARY_ALIASES = [
+    ["summary", "摘要"], ["摘要", "摘要"], ["总结", "摘要"], ["剧情摘要", "摘要"],
+    ["剧情总结", "摘要"], ["本轮摘要", "摘要"], ["本层摘要", "摘要"], ["前情提要", "摘要"],
+    ["梗概", "摘要"], ["纪要", "摘要"], ["剧情纪要", "摘要"], ["recap", "摘要"],
+    ["plot_summary", "摘要"], ["story_summary", "摘要"], ["memory_summary", "摘要"]
+  ];
+
+  const _extractSummariesFromMsg0 = extractSummariesFromMsg;
+  extractSummariesFromMsg = function (m, tagRules) {
+    const raw0 = String(m?.message ?? "");
+    if (!raw0.trim()) return [];
+    const baseRules = Array.isArray(tagRules) && tagRules.length ? [...tagRules] : parseTagMappings();
+    if (data.settings.memSmartSniff !== false) {
+      const seenTags = new Set(baseRules.map(r => r.tag.toLowerCase()));
+      for (const [aliasTag, aliasType] of SMART_SUMMARY_ALIASES) {
+        if (!seenTags.has(aliasTag.toLowerCase())) {
+          seenTags.add(aliasTag.toLowerCase());
+          baseRules.push({ tag: aliasTag, type: aliasType });
+        }
+      }
+    }
+
+    const xyCur = getXiaoyiName();
+    const escXy = reEsc(xyCur);
+    const cleanSrc = raw0
+      .replace(/<(think|thinking)(?=[\s>])[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+      .replace(/<!--\s*PD_STORY_STATE[\s\S]*?-->/gi, "")
+      .replace(new RegExp(`<!--\\s*(?:XY|xiaoyi|小意|${escXy})\\s*[:：][\\s\\S]*?-->`, "gi"), "");
+
+    const floor = m?.message_id != null ? Number(m.message_id) : 0;
+    const extraBlocks = [];
+
+    const detRe = /<details(\s[^>]*)?>\s*<summary(?:\s[^>]*)?>((?:(?!<details(?=[\s>]))[\s\S])*?)<\/summary\s*>((?:(?!<details(?=[\s>]))[\s\S])*?)<\/details\s*>/gi;
+    let dm;
+    while ((dm = detRe.exec(cleanSrc)) !== null) {
+      if (/\bpd-xy-raw\b/i.test(dm[1] || "")) continue;
+      const titleTxt = String(dm[2] || "").replace(/<[^>]+>/g, "").trim();
+      const bodyTxt = String(dm[3] || "").trim();
+      if (!bodyTxt) continue;
+      if (titleTxt === xyCur || /^(?:小意|xiaoyi)(?:\s*[·・:：\-—|｜]|$)/i.test(titleTxt)) continue;
+      if (/(?:摘要|总结|梗概|纪要|前情|提要|大事记|summary|recap|digest|plot[\s_-]*note)/i.test(titleTxt)) {
+        extraBlocks.push({ type: "摘要", content: bodyTxt });
+      }
+    }
+
+    const cmtRe = /<!--\s*(?:剧情|本轮|本层)?(?:摘要|总结|梗概|纪要|summary|plot_summary)\s*[:：]\s*([\s\S]*?)-->/gi;
+    let cm;
+    while ((cm = cmtRe.exec(cleanSrc)) !== null) {
+      if (cm[1]?.trim()) extraBlocks.push({ type: "摘要", content: cm[1] });
+    }
+
+    const tailRe = /(?:^|\n)[ \t]*(?:#{1,4}[ \t]*)?(?:【(?:剧情|本轮|本层)?(?:摘要|总结|梗概)】|\[(?:剧情|本轮|本层)?(?:摘要|总结|梗概)\])[ \t]*\r?\n([\s\S]{6,1800})$/i;
+    const tm = cleanSrc.trim().match(tailRe);
+    if (tm && tm[1]?.trim()) {
+      extraBlocks.push({ type: "摘要", content: tm[1] });
+    }
+
+    const stdItems = _extractSummariesFromMsg0({ ...m, message: cleanSrc }, baseRules);
+    const extraItems = [];
+    for (const b of extraBlocks) {
+      const lines = b.content
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|li|tr)>/gi, "\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/\r/g, "\n")
+        .split("\n")
+        .map(s => s.replace(/^[-*•▪\d.)、\s]+/, "").trim())
+        .filter(Boolean);
+      for (const ln of lines) {
+        const sub = ln.match(/^(?:\[(\d+)楼\])?\s*\[([^\]\n]{1,24})\]\s*(.+)$/);
+        if (sub) extraItems.push({ floor: sub[1] != null ? Number(sub[1]) : floor, type: sub[2].trim(), text: sub[3].trim().slice(0, 400), consolidated: false });
+        else extraItems.push({ floor, type: b.type, text: ln.slice(0, 400), consolidated: false });
+      }
+    }
+
+    const merged = [];
+    const seen = new Set();
+    for (const it of [...stdItems, ...extraItems]) {
+      const sig = `${it.floor}|${it.text}`;
+      if (!it.text || seen.has(sig)) continue;
+      seen.add(sig);
+      merged.push(it);
+    }
+    return merged;
+  };
+
+  function syncSingleFloorSummaryAuto(floorId, reason = "auto") {
+    if (!isScriptAlive()) return 0;
+    const s = data.settings;
+    if (!s.memoryOn || s.memAutoExtractOn === false || s.memAutoMode === "ai_only") return 0;
+    const fid = Number(floorId);
+    if (!Number.isInteger(fid) || fid < 0) return 0;
+    const m = tryCall(() => getChatMessages(fid)[0], null);
+    if (!m || m.is_hidden || m.role !== "assistant") return 0;
+    const raw = msgText(m);
+    if (!raw) return 0;
+
+    const st = chatState();
+    if (!st.autoPickedSigs || typeof st.autoPickedSigs !== "object") st.autoPickedSigs = {};
+    const msgHash = `${m.swipe_id ?? 0}:${raw.length}:${fnv1aHash(raw).toString(36)}`;
+    if (st.autoPickedSigs[fid] === msgHash) return 0;
+
+    const extracted = extractSummariesFromMsg(m, parseTagMappings());
+    st.autoPickedSigs[fid] = msgHash;
+    if (!extracted.length) return 0;
+
+    const keptOther = (st.floorSummaries || []).filter(e => e.floor !== fid || e.consolidated);
+    const { all, count } = mergeFloorSummaryItems(keptOther, extracted);
+    const prevTotal = (st.floorSummaries || []).length;
+    st.floorSummaries = all;
+    if (fid > (st.lastExtractFloor ?? -1)) st.lastExtractFloor = fid;
+    if (count > 0 || all.length !== prevTotal) {
+      tryCall(() => syncLocalVectorsQuick(), null);
+      saveData();
+      pdLog("info", "摘要自动拾取", `#${fid} 楼已自动拾取 ${extracted.length} 条原摘要（${reason}）`);
+      if (modalNode && ["story", "memory", "home"].includes(activeTab) && !UI_DOC.activeElement?.matches?.("textarea,input,select")) {
+        tryCall(() => renderTab(), null);
+      }
+      return extracted.length;
+    }
+    return 0;
+  }
+
+  function autoPickupAllChatSummaries(reason = "scan") {
+    if (!isScriptAlive()) return 0;
+    const s = data.settings;
+    if (!s.memoryOn || s.memAutoExtractOn === false || s.memAutoMode === "ai_only") return 0;
+    const lastId = tryCall(() => getLastMessageId(), -1);
+    if (lastId < 0) return 0;
+    const msgs = messagesBetween(0, lastId).filter(m => m.role === "assistant");
+    let pickedFloors = 0, pickedItems = 0;
+    for (const m of msgs) {
+      const n = syncSingleFloorSummaryAuto(m.message_id, reason);
+      if (n > 0) { pickedFloors++; pickedItems += n; }
+    }
+    if (pickedItems > 0 && reason !== "single") {
+      pdLog("ok", "摘要自动拾取", `自动同步 ${pickedFloors} 个楼层共 ${pickedItems} 条原摘要`);
+    }
+    return pickedItems;
+  }
+
+  extractFloorSummariesPool = function (upto, forceRescan = false) {
+    const st = chatState();
+    if (forceRescan) st.autoPickedSigs = {};
+    if (st.lastExtractFloor > upto && !forceRescan) {
+      st.floorSummaries = (st.floorSummaries || []).filter(e => e.floor <= upto);
+      st.lastExtractFloor = upto;
+    }
+    const tagRules = parseTagMappings();
+    if (upto < 0) return 0;
+    const msgs = messagesBetween(0, upto).filter(m => m.role === "assistant");
+    if (!msgs.length) return 0;
+    const extracted = msgs.flatMap(m => extractSummariesFromMsg(m, tagRules));
+    if (!extracted.length) return -1;
+    const { all, count } = mergeFloorSummaryItems(st.floorSummaries, extracted);
+    st.floorSummaries = all;
+    const maxPickedFloor = extracted.reduce((mx, e) => Math.max(mx, Number(e.floor) || 0), st.lastExtractFloor ?? -1);
+    st.lastExtractFloor = Math.max(st.lastExtractFloor ?? -1, maxPickedFloor);
+    tryCall(() => syncLocalVectorsQuick(), null);
+    saveData();
+    if (count > 0) pdLog("ok", "摘要拾取", `新增拾取 ${count} 条楼层原摘要（池内共 ${st.floorSummaries.length} 条）`);
+    return count;
+  };
+
+  eventOn(tavern_events.MESSAGE_RECEIVED, id => {
+    if (!isScriptAlive() || typeof id !== "number") return;
+    const ck = chatKey();
+    for (const delay of [420, 1600, 3600]) {
+      setTimeout(() => {
+        if (isScriptAlive() && chatKey() === ck && !isHostGeneratingNow()) {
+          syncSingleFloorSummaryAuto(id, delay > 1000 ? "延迟补扫" : "新回复到达");
+        }
+      }, delay);
+    }
+  });
+  if (tavern_events.GENERATION_ENDED) {
+    eventOn(tavern_events.GENERATION_ENDED, () => {
+      if (!isScriptAlive()) return;
+      const ck = chatKey();
+      setTimeout(() => {
+        if (isScriptAlive() && chatKey() === ck) {
+          const lid = lastAssistantId();
+          if (lid >= 0) syncSingleFloorSummaryAuto(lid, "生成结束同步");
+        }
+      }, 650);
+    });
+  }
+  if (tavern_events.MESSAGE_UPDATED) {
+    eventOn(tavern_events.MESSAGE_UPDATED, id => {
+      if (!isScriptAlive() || isHostGeneratingNow()) return;
+      setTimeout(() => {
+        if (!isScriptAlive()) return;
+        if (typeof id === "number" && id >= 0) syncSingleFloorSummaryAuto(id, "楼层内容更新");
+        else {
+          const lid = lastAssistantId();
+          if (lid >= 0) syncSingleFloorSummaryAuto(lid, "最新楼更新");
+        }
+      }, 240);
+    });
+  }
+  if (tavern_events.MESSAGE_SWIPED) {
+    eventOn(tavern_events.MESSAGE_SWIPED, id => {
+      if (!isScriptAlive() || typeof id !== "number") return;
+      setTimeout(() => {
+        if (isScriptAlive() && !isHostGeneratingNow()) syncSingleFloorSummaryAuto(id, "切换Swipe");
+      }, 260);
+    });
+  }
+  if (tavern_events.CHAT_CHANGED) {
+    eventOn(tavern_events.CHAT_CHANGED, () => {
+      setTimeout(() => { if (isScriptAlive()) autoPickupAllChatSummaries("切换聊天"); }, 480);
+    });
+  }
+
+  // -------- 3. 双语卡括号对白精准识别与物理硬锁死（防校对/秒修/划词篡改括号内中文台词） --------
+  const QUOTE_UNIT_RE = /“[^”\n]{1,2000}”|「[^」\n]{1,2000}」|『[^』\n]{1,2000}』|"[^"\n]{1,2000}"/g;
+  const INNER_CJK_QUOTE_RE = /“[^”\n]{1,1200}”|「[^」\n]{1,1200}」|『[^』\n]{1,1200}』/g;
+
+  function isPureDialogueParenBody(parenText) {
+    const inner = String(parenText || "").slice(1, -1).trim();
+    if (!inner) return false;
+    if (!/[“”「」『』"]/.test(inner)) return true;
+    if (/^(?:“[^”]+”|「[^」]+」|『[^』]+』|"[^"]+")$/.test(inner)) return true;
+    return false;
+  }
+
+  function collectDialogueAndBilingualSpans(text) {
+    const src = String(text || "");
+    if (!src) return [];
+    const bilingualOn = data.settings.bilingualParenSafe !== false;
+    const rawSpans = [];
+    QUOTE_UNIT_RE.lastIndex = 0;
+    let qm;
+    while ((qm = QUOTE_UNIT_RE.exec(src)) !== null) {
+      const qStart = qm.index, qEnd = qStart + qm[0].length;
+      const qStr = qm[0];
+      const hasForeign = /[A-Za-z\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff]/.test(qStr);
+      const hasInnerParenCjk = bilingualOn && hasForeign && /[（(][^）)\n]*[\u4e00-\u9fff][^）)\n]*[）)]/.test(qStr);
+      rawSpans.push({ start: qStart, end: qEnd, kind: hasInnerParenCjk ? "bilingual_quote" : "quote" });
+
+      if (!bilingualOn) continue;
+      const tail = src.slice(qEnd);
+      let pm = tail.match(/^([ \t*_~/|｜\-]*(?:\r?\n[ \t*_~]*)?(?:[\[【]?(?:译|中|ZH|CN)[\]】]?[:：]?\s*)?)([（(][^）)\n]{1,2000}[）)])/i);
+      if (!pm && hasForeign) {
+        pm = tail.match(/^([ ,.;:!?*_~—\-]+[A-Za-z][A-Za-z0-9 ,.;:!?'"*_~—\-]{0,62}?)([（(][^）)\n]*[\u4e00-\u9fff][^）)\n]{0,2000}[）)])/);
+      }
+      if (pm) {
+        const leadLen = pm[1].length;
+        const pStr = pm[2];
+        const pStart = qEnd + leadLen, pEnd = pStart + pStr.length;
+        if (isPureDialogueParenBody(pStr)) {
+          rawSpans.push({ start: pStart, end: pEnd, kind: "bilingual_paren" });
+        } else {
+          INNER_CJK_QUOTE_RE.lastIndex = 0;
+          let im;
+          while ((im = INNER_CJK_QUOTE_RE.exec(pStr)) !== null) {
+            rawSpans.push({ start: pStart + im.index, end: pStart + im.index + im[0].length, kind: "bilingual_inner_quote" });
+          }
+        }
+      }
+    }
+
+    if (bilingualOn) {
+      const parenRe = /[（(]([^）)\n]{4,2400})[）)]/g;
+      let bm;
+      while ((bm = parenRe.exec(src)) !== null) {
+        const pStart = bm.index, pEnd = pStart + bm[0].length;
+        if (rawSpans.some(s => pStart >= s.start && pEnd <= s.end)) continue;
+        INNER_CJK_QUOTE_RE.lastIndex = 0;
+        let im;
+        while ((im = INNER_CJK_QUOTE_RE.exec(bm[0])) !== null) {
+          rawSpans.push({ start: pStart + im.index, end: pStart + im.index + im[0].length, kind: "bilingual_inner_quote" });
+        }
+      }
+    }
+
+    if (!rawSpans.length) return [];
+    rawSpans.sort((a, b) => a.start - b.start || b.end - a.end);
+    const merged = [];
+    for (const sp of rawSpans) {
+      const last = merged[merged.length - 1];
+      if (last && sp.start < last.end) {
+        if (sp.end > last.end) last.end = sp.end;
+        if (sp.kind.startsWith("bilingual")) last.kind = sp.kind;
+      } else {
+        merged.push({ ...sp });
+      }
+    }
+    return merged;
+  }
+
+  function stripDialogueAndBilingual(text) {
+    const src = String(text || "");
+    const spans = collectDialogueAndBilingualSpans(src);
+    if (!spans.length) return src;
+    let out = "", cur = 0;
+    for (const sp of spans) {
+      out += src.slice(cur, sp.start) + "\n";
+      cur = sp.end;
+    }
+    return out + src.slice(cur);
+  }
+
+  outsideProtected = function (text, protect, fn, skipQuotes = false) {
+    const src = String(text || "");
+    const holdSpans = [];
+    for (const pt of sanitizeProtectList(protect)) {
+      let idx = src.indexOf(pt);
+      while (idx !== -1) {
+        holdSpans.push({ start: idx, end: idx + pt.length });
+        idx = src.indexOf(pt, idx + pt.length);
+      }
+    }
+    const phRe = /⟦P\d+⟧/g;
+    let pm;
+    while ((pm = phRe.exec(src)) !== null) {
+      holdSpans.push({ start: pm.index, end: pm.index + pm[0].length });
+    }
+    const forceSkipBilingual = F("dialogueSafe") && data.settings.bilingualParenSafe !== false && (data.settings.quoteLockMode || "hard_bilingual") !== "soft";
+    if (skipQuotes || forceSkipBilingual) {
+      for (const ds of collectDialogueAndBilingualSpans(src)) {
+        if (skipQuotes || ds.kind.startsWith("bilingual")) {
+          holdSpans.push({ start: ds.start, end: ds.end });
+        }
+      }
+    }
+    if (!holdSpans.length) return fn(src);
+    holdSpans.sort((a, b) => a.start - b.start || b.end - a.end);
+    const merged = [];
+    for (const sp of holdSpans) {
+      const last = merged[merged.length - 1];
+      if (last && sp.start < last.end) last.end = Math.max(last.end, sp.end);
+      else merged.push({ ...sp });
+    }
+    let out = "", cur = 0;
+    for (const sp of merged) {
+      if (sp.start > cur) out += fn(src.slice(cur, sp.start));
+      out += src.slice(sp.start, sp.end);
+      cur = sp.end;
+    }
+    if (cur < src.length) out += fn(src.slice(cur));
+    return out;
+  };
+
+  localPreClean = function (text, protect = []) {
+    const { out: masked, tokens } = maskStructures(text);
+    const skipDial = F("dialogueSafe") && (data.settings.quoteLockMode !== "soft");
+    const cleaned = outsideProtected(masked, protect, part =>
+      part.replace(/[\u200b-\u200d\ufeff]/g, "")
+          .replace(/[？?]{3,}/g, "？？")
+          .replace(/[！!]{3,}/g, "！！")
+          .replace(/。{3,}/g, "……")
+          .replace(/…{3,}/g, "……")
+          .replace(/—{3,}/g, "——"),
+      skipDial
+    ).replace(/\n{3,}/g, "\n\n");
+    return unmask(cleaned, tokens, masked) ?? text;
+  };
+
+  hits = function (text, words, protect) {
+    let rest = String(text || "").replace(/⟦P\d+⟧/g, "\n");
+    for (const p of sanitizeProtectList(protect)) rest = rest.split(p).join("\n");
+    const restNoQuote = stripDialogueAndBilingual(rest);
+    return (words || []).filter(w => {
+      const target = isNarrOnlyRule(w) ? restNoQuote : rest;
+      return matchBanRule(target, w);
+    });
+  };
+
+  const _scanDetailedBanHits0 = scanDetailedBanHits;
+  scanDetailedBanHits = function (rawText, opts = {}) {
+    if (!F("dialogueSafe") || data.settings.bilingualParenSafe === false) {
+      return _scanDetailedBanHits0(rawText, opts);
+    }
+    const isStreaming = !!opts?.isStreaming;
+    let maskedRaw = String(rawText || "");
+    const spans = collectDialogueAndBilingualSpans(maskedRaw).filter(s => s.kind.startsWith("bilingual"));
+    if (spans.length) {
+      let buf = "", cur = 0;
+      for (const sp of spans) {
+        const seg = maskedRaw.slice(sp.start, sp.end);
+        const inner = seg.replace(/^[（(“"「『]+|[）)”"」』]+$/g, "");
+        buf += maskedRaw.slice(cur, sp.start) + `“${inner}”`;
+        cur = sp.end;
+      }
+      maskedRaw = buf + maskedRaw.slice(cur);
+    }
+    return _scanDetailedBanHits0(maskedRaw, { ...opts, isStreaming });
+  };
+
+  const _mountLiveBanHighlightsForMes0 = mountLiveBanHighlightsForMes;
+  mountLiveBanHighlightsForMes = function (mesText, id, mObj, raw, banScan, isStreamingThis) {
+    _mountLiveBanHighlightsForMes0(mesText, id, mObj, raw, banScan, isStreamingThis);
+    if (!mesText || isStreamingThis || !F("dialogueSafe") || data.settings.bilingualParenSafe === false) return;
+    const marks = [...mesText.querySelectorAll("mark.pd-live-ban-hl")];
+    if (!marks.length) return;
+    for (const mk of marks) {
+      const rule = mk.dataset.banRule || "";
+      if (!isNarrOnlyRule(rule) && data.settings.quoteLockMode === "soft") continue;
+      const blk = mk.closest("p,blockquote,li") || mesText;
+      const fullTxt = blk.textContent || "";
+      const bSpans = collectDialogueAndBilingualSpans(fullTxt).filter(s => s.kind.startsWith("bilingual") || isNarrOnlyRule(rule));
+      if (!bSpans.length) continue;
+      try {
+        const rg = UI_DOC.createRange();
+        rg.selectNodeContents(blk);
+        rg.setEndBefore(mk);
+        const off = rg.toString().length;
+        const len = (mk.textContent || "").length;
+        if (bSpans.some(s => off >= s.start && off + len <= s.end)) {
+          const p = mk.parentNode;
+          if (p) { p.replaceChild(UI_DOC.createTextNode(mk.textContent || ""), mk); p.normalize(); }
+        }
+      } catch {}
+    }
+  };
+
+  const _buildXrayHtml0 = buildXrayHtml;
+  buildXrayHtml = function (rawText, floorId = lastAssistantId()) {
+    if (data.settings.bilingualParenSafe === false) return _buildXrayHtml0(rawText, floorId);
+    const clean = prose(rawText || "");
+    if (!clean.trim()) return _buildXrayHtml0(rawText, floorId);
+    const spans = collectDialogueAndBilingualSpans(clean);
+    if (!spans.some(s => s.kind === "bilingual_paren")) return _buildXrayHtml0(rawText, floorId);
+    let normalized = "", cur = 0;
+    for (const sp of spans) {
+      normalized += clean.slice(cur, sp.start);
+      const seg = clean.slice(sp.start, sp.end);
+      normalized += sp.kind === "bilingual_paren" ? `“${seg}”` : seg;
+      cur = sp.end;
+    }
+    normalized += clean.slice(cur);
+    return _buildXrayHtml0(normalized, floorId).replace(/“([（(][\s\S]*?[）)])”/g, "$1");
+  };
+
+  let _inDialogueLockReview = false;
+  let _lastLockedDialCount = 0;
+  let _activeDialRefLines = [];
+  const _maskStructures0 = maskStructures;
+  maskStructures = function (text) {
+    const base = _maskStructures0(text);
+    if (!_inDialogueLockReview || !F("dialogueSafe")) return base;
+    const lockMode = data.settings.quoteLockMode || "hard_bilingual";
+    if (lockMode === "soft") return base;
+    const spans = collectDialogueAndBilingualSpans(base.out).filter(sp =>
+      lockMode === "hard_all" ? true : sp.kind.startsWith("bilingual")
+    );
+    if (!spans.length) return base;
+    let nextOut = "", cur = 0;
+    for (const sp of spans) {
+      const seg = base.out.slice(sp.start, sp.end);
+      if (/⟦P\d+⟧/.test(seg)) continue;
+      const pIdx = base.tokens.push(seg) - 1;
+      const ph = `⟦P${pIdx}⟧`;
+      if (lockMode === "hard_all" && sp.kind === "quote") {
+        _activeDialRefLines.push(`${ph} = ${seg.slice(0, 120)}`);
+      }
+      _lastLockedDialCount++;
+      nextOut += base.out.slice(cur, sp.start) + ph;
+      cur = sp.end;
+    }
+    nextOut += base.out.slice(cur);
+    return { out: nextOut, tokens: base.tokens };
+  };
+
+  const _unmask0 = unmask;
+  unmask = function (text, tokens, masked) {
+    let candidate = String(text ?? "");
+    const direct = _unmask0(candidate, tokens, masked);
+    if (direct !== null) return direct;
+    const expectedPhs = masked.match(/⟦P\d+⟧/g) || [];
+    for (const ph of expectedPhs) {
+      if (!candidate.includes(ph)) {
+        const idx = Number(ph.slice(2, -1));
+        const rawSeg = tokens[idx];
+        if (rawSeg && candidate.includes(rawSeg) && candidate.indexOf(rawSeg) === candidate.lastIndexOf(rawSeg)) {
+          candidate = candidate.replace(rawSeg, ph);
+        }
+      }
+    }
+    return _unmask0(candidate, tokens, masked);
+  };
+
+  const _buildSystemPromptV19 = buildSystemPrompt;
+  buildSystemPrompt = function (plan, rules, hot, memory, report) {
+    const base = _buildSystemPromptV19(plan, rules, hot, memory, report);
+    if (!F("dialogueSafe")) return base;
+    const extra = [];
+    if (data.settings.bilingualParenSafe !== false) {
+      extra.push("【双语卡括号对白保护铁律】正文中紧跟外文台词之后的括号中文译文（如 \"...\"（中文台词） 或 \"...\" (中文台词)）以及译注括号内的角色引号台词，均属于角色原声对白而非旁白！严禁删改、润色、合并或剥离括号内的对白文字与语气标点；已被转为 ⟦P…⟧ 的台词锁死占位符必须逐个原样保留在原位。");
+    }
+    if (_activeDialRefLines.length) {
+      extra.push(`【已锁死台词占位符语境参考（仅供理解上下文连续性，输出正文中必须原样保留 ⟦P…⟧ 符号本身，严禁展开或改写）】\n${_activeDialRefLines.slice(0, 40).join("\n")}`);
+    }
+    return extra.length ? insertBeforeOutputDirective(base, extra) : base;
+  };
+
+  const _reviewTextV19 = reviewText;
+  reviewText = async function (id, original, report) {
+    _inDialogueLockReview = F("dialogueSafe") && (data.settings.quoteLockMode || "hard_bilingual") !== "soft";
+    _lastLockedDialCount = 0;
+    _activeDialRefLines = [];
+    try {
+      const res = await _reviewTextV19(id, original, report);
+      if (_lastLockedDialCount > 0) {
+        pdLog("info", "对白隔离", `#${id} 楼已物理锁死保护 ${_lastLockedDialCount} 处双语括号/角色台词不被改写`);
+      }
+      return res;
+    } finally {
+      _inDialogueLockReview = false;
+      _activeDialRefLines = [];
+    }
+  };
+
+  const _buildLocalEditGuard0 = buildLocalEditGuardBlock;
+  buildLocalEditGuardBlock = function (sampleOriginal = "", floorId = -1) {
+    const base = _buildLocalEditGuard0(sampleOriginal, floorId);
+    if (!F("dialogueSafe") || data.settings.bilingualParenSafe === false) return base;
+    return base + "\n【双语括号对白锁定】若片段中包含外文台词后的括号中文对白译文（如 \"...\"（中文台词）），必须保留括号内的对白原意与语气标点，严禁将括号内的角色台词误当旁白删改！";
+  };
+
+  // -------- 4. 小意段评升级（参考 Rainday晋江段评 · 取其精华去其糟粕） --------
+  XIAOYI_MODES.splice(0, XIAOYI_MODES.length,
+    ["roast", "犀利吐槽", "口吻机敏轻快、带克制的冷幽默。精准拆穿角色口嫌体正直、欲盖弥彰、言行温差或微妙拉扯，像坐在读者身侧的损友低声耳语，短促一针见血，不破坏叙事沉浸感。"],
+    ["essay", "温润随笔", "口吻安静细腻、有书卷气。像夹在小说书页留白处的私人眉批，品味动作留白、物象光影、未说出口的潜台词与情绪余韵，克制而有温度。"],
+    ["detail", "细节显微镜", "口吻敏锐专注，专从细微视线、呼吸停顿、器物线索与前后文态度反差中抠出人物藏匿的真心或草蛇灰线伏笔，点破潜台词。"],
+    ["confidant", "知己共情", "口吻温柔通透，站在读者身旁细腻体察人物身不由己的处境、隐忍与未竟心绪，共情自然真挚，绝不矫情煽情。"],
+    ["custom", "自定义人设", "完全遵循用户自定义的伴读人性格与批注偏好发言。"]
+  );
+
+  XIAOYI_FOLDS.splice(0, XIAOYI_FOLDS.length,
+    ["jj_badge", "晋江段尾角标（段末轻巧计数微章，点开段下书笺并高亮锚句 · 推荐）"],
+    ["teaser", "书页半行微露（段下窄条微露前句，点开看全文）"],
+    ["mini", "极简段下胶囊（段下仅显示低调名字胶囊，零剧透）"],
+    ["open", "书斋默认展开（直接展开淡雅眉批卡，可随时收起）"]
+  );
+
+  let xyWorkbenchTab = "floor";
+  let xyComposerTarget = null;
+  let xyComposerDraft = "";
+
+  buildXiaoyiSystemPrompt = function (minCnt, maxCnt, nameProf) {
+    const s = data.settings;
+    const xyName = getXiaoyiName();
+    const modeKey = s.xiaoyiMode || "roast";
+    const modeObj = XIAOYI_MODES.find(m => m[0] === modeKey) || XIAOYI_MODES[0];
+    const customRule = String(s.xiaoyiPrompt || "").trim();
+    const charGuard = (nameProf?.isChineseStory && nameProf?.preferredCjkChar && nameProf?.forbiddenEnNames?.length)
+      ? `正文中角色统一使用中文名「${nameProf.preferredCjkChar}」，批注中切勿使用英文名（${nameProf.forbiddenEnNames.join("/")}）。`
+      : "严格沿用正文中实际出现的角色名字与称谓。";
+
+    return `你是「${xyName}」，一位陪在读者身旁共读故事的单人文学伴读知己与书页批注人。
+【核心人设与口吻：${modeObj[1]}】
+${modeKey === "custom" ? (customRule || "以自然鲜活、有灵气的单人伴读视角写下简短眉批或吐槽。") : modeObj[2]}
+${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${customRule}` : ""}
+
+【去糟粕硬性铁律】
+1. 严格唯一单人视角：全程只有你（${xyName}）一人低声伴读！严禁模拟多人网友弹幕、论坛盖楼、1L/2L/楼主或群聊小剧场。
+2. 严禁水贴烂梗与空洞尖叫：严禁出现“哈哈哈哈”“kswl”“按头小分队”“营养液”“投雷/地雷”“打卡”“yyds”“啊啊啊”等出戏网络水词，严禁使用任何 Emoji 表情符号。
+3. 言之有物拒绝复述：不要概括段落大意，必须紧扣该段某个具体动作、台词潜台词、神态反差或意象留白落笔，宁缺毋滥；每条 18~68 字，余味干净。${charGuard}
+4. 数量与精准锚定：从编号段落中挑选最值得品评的 ${minCnt === maxCnt ? `${minCnt}` : `${minCnt}~${maxCnt}`} 个不同段落落笔，并摘录该段触动你的原文短句（6~20字）作为 quote 锚点。
+
+【输出格式】
+严格只输出合法 JSON 数组，不输出任何多余说明：
+[
+  {"p": 段落编号数字, "quote": "该段中被你盯上的原文精确短句(6~20字)", "note": "你的单人伴读批注内容"}
+]`;
+  };
+
+  buildXiaoyiCoGenPrompt = function () {
+    const s = data.settings;
+    const xyName = getXiaoyiName();
+    const modeKey = s.xiaoyiMode || "roast";
+    const modeObj = XIAOYI_MODES.find(m => m[0] === modeKey) || XIAOYI_MODES[0];
+    const customRule = String(s.xiaoyiPrompt || "").trim();
+    const dens = s.xiaoyiDensity || "pick";
+    const densDesc = dens === "single"
+      ? "挑选最点睛的 1 个正文自然段"
+      : dens === "rich"
+        ? "挑选最值得品评的 3~5 个不同正文自然段"
+        : "挑选最值得落笔的 2~3 个不同正文自然段";
+    const personaText = modeKey === "custom"
+      ? (customRule || "以自然鲜活、有灵气的单人伴读视角写下简短眉批或吐槽。")
+      : (modeObj[2] + (customRule ? ` 补充偏好：${customRule}` : ""));
+    return `[伴读段评隐形同次穿插协议（与本轮正文同次输出）]
+请正常撰写完整的小说正文（保持原有叙事篇幅、文风与节奏不变，切勿因附带批注而压缩正文）。在输出正文自然段的过程中，请同时以唯一单人伴读人「${xyName}」的身份，${densDesc}，直接在该自然段句末紧跟（或换行紧跟）输出一条隐形 HTML 注释格式的段评标记，随后继续写下一段正文：
+<!--XY:该段被你盯上的原文精确短句(6~20字)|${xyName}的单人批注内容(18~65字)-->
+【${xyName}口吻：${modeObj[1]}】${personaText}
+【去糟粕硬性边界】1. 全程仅限「${xyName}」单人发言（严禁多人网友弹幕、盖楼、营养液/按头/kswl/哈哈哈哈等水词）；2. 严禁使用任何 Emoji 表情符号；3. 批注内勿写“-->”，不复述段落大意，直击人物潜台词、言行反差或细节留白；4. 注释标记仅放在正文自然段末尾，严禁放入 <thinking> 思维链、摘要块或状态栏内部。`;
+  };
+
+  const _extractInlineXiaoyi0 = extractInlineXiaoyiFromRawText;
+  extractInlineXiaoyiFromRawText = function (rawText, xyName = getXiaoyiName()) {
+    const src = String(rawText ?? "");
+    if (!src.trim()) return { items: [], cleaned: src };
+    const escN = reEsc(xyName);
+    const xyCommentRe = new RegExp(`<!--\\s*(?:XY|xiaoyi|小意|${escN})\\s*[:：]\\s*([\\s\\S]*?)-->`, "gi");
+    let normalized = src;
+    if (xyCommentRe.test(src)) {
+      normalized = src.replace(xyCommentRe, (_, payload) => {
+        const body = String(payload || "").trim();
+        if (!body) return "";
+        const pipeIdx = body.search(/[|｜]/);
+        if (pipeIdx > 0 && pipeIdx <= 48) {
+          const qt = body.slice(0, pipeIdx).trim().replace(/^[「『“"]|[」』”"]$/g, "").replace(/"/g, "'");
+          const nt = body.slice(pipeIdx + 1).trim();
+          if (nt) return `\n<details class="pd-xy-raw" data-quote="${qt}"><summary>${xyName}</summary>${nt}</details>\n`;
+        }
+        return `\n<details class="pd-xy-raw"><summary>${xyName}</summary>${body}</details>\n`;
+      });
+    }
+    const res = _extractInlineXiaoyi0(normalized, xyName);
+    if (res.items.length) return res;
+    return { items: [], cleaned: src };
+  };
+
+  const _ingestInlineXiaoyi0 = ingestInlineXiaoyiFromFloor;
+  ingestInlineXiaoyiFromFloor = async function (floorId, stripFromRaw = true) {
+    const ok = await _ingestInlineXiaoyi0(floorId, stripFromRaw);
+    if (ok) {
+      const rec = getXiaoyiFloorRecord(floorId, null, false);
+      pdLog("info", "小意段评", `#${floorId} 楼已无损剥离并挂载 ${rec?.items?.length || 0} 条段评`);
+    }
+    return ok;
+  };
+
+  function clearXiaoyiQuoteHighlights(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll("mark.pd-xy-quote-hl").forEach(mk => {
+      const p = mk.parentNode;
+      if (p) { p.replaceChild(UI_DOC.createTextNode(mk.textContent || ""), mk); try { p.normalize(); } catch {} }
+    });
+  }
+
+  function highlightQuoteInParagraph(paraEl, quoteStr) {
+    if (!paraEl || !quoteStr || data.settings.xiaoyiQuoteHl === false) return;
+    const needle = String(quoteStr || "").trim().replace(/^[「『“"]|[」』”"]$/g, "").trim();
+    if (needle.length < 3) return;
+    const walker = UI_DOC.createTreeWalker(paraEl, 4);
+    let tn;
+    while ((tn = walker.nextNode())) {
+      if (!tn.nodeValue || tn.parentElement?.closest?.(".pd-xy-jj-badge,.pd-xy-para-add,mark.pd-xy-quote-hl,mark.pd-live-ban-hl")) continue;
+      const idx = tn.nodeValue.indexOf(needle);
+      if (idx !== -1) {
+        const val = tn.nodeValue;
+        const frag = UI_DOC.createDocumentFragment();
+        if (idx > 0) frag.appendChild(UI_DOC.createTextNode(val.slice(0, idx)));
+        const mk = UI_DOC.createElement("mark");
+        mk.className = "pd-xy-quote-hl";
+        mk.dataset.pdInst = PD_INSTANCE_ID;
+        mk.textContent = needle;
+        frag.appendChild(mk);
+        if (idx + needle.length < val.length) frag.appendChild(UI_DOC.createTextNode(val.slice(idx + needle.length)));
+        tn.parentNode?.replaceChild(frag, tn);
+        return;
+      }
+    }
+  }
+
+  function collectAllStarredXiaoyiNotes() {
+    const st = chatState();
+    const out = [];
+    for (const rec of Object.values(st.xiaoyi || {})) {
+      if (!rec?.items?.length) continue;
+      for (const it of rec.items) {
+        if (it?.starred) out.push({ floor: rec.floor ?? 0, swipeId: rec.swipeId ?? 0, item: it });
+      }
+    }
+    return out.sort((a, b) => a.floor - b.floor || (a.item.pIdx ?? 0) - (b.item.pIdx ?? 0));
+  }
+
+  function buildSingleXiaoyiItemCardHtml(floorId, it, xyName, showQuote = true) {
+    const loading = xyLoadingIds.has(it.id);
+    const isStarred = !!it.starred;
+    const isUserNote = it.author === "user";
+    const quoteHtml = (showQuote && it.quote)
+      ? `<div class="pd-xy-quote">「${esc(it.quote.slice(0, 44))}${it.quote.length > 44 ? "…" : ""}」</div>`
+      : "";
+    const threadHtml = (it.replies?.length)
+      ? `<div class="pd-xy-thread">${it.replies.map(r => `<div class="pd-xy-reply ${r.role === "user" ? "is-user" : "is-xy"}"><b>${esc(r.role === "user" ? "我" : xyName)}：</b><span>${esc(r.text)}</span></div>`).join("")}</div>`
+      : "";
+    const askBarHtml = xyReplyingId === it.id
+      ? `<div class="pd-xy-askbar">
+          <input type="text" class="pd-xy-askinp" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}" value="${esc(xyReplyDraft)}" placeholder="和${esc(xyName)}接句话（回车发送，不入正文）…">
+          <button type="button" data-xy-act="send-reply" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}">发送</button>
+          <button type="button" data-xy-act="cancel-reply" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}">取消</button>
+        </div>`
+      : "";
+    return `<div class="pd-xy-item-block ${isStarred ? "is-starred" : ""}" data-xy-id="${esc(it.id)}">
+      ${quoteHtml}
+      <div class="pd-xy-text">${isUserNote ? `<b class="pd-xy-user-tag">我的批注：</b>` : ""}${esc(it.text)}</div>
+      ${threadHtml}
+      ${askBarHtml}
+      <div class="pd-xy-foot">
+        <button type="button" data-xy-act="reply" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}" ${loading ? "disabled" : ""}>${loading ? "思索中…" : "接话"}</button>
+        <button type="button" data-xy-act="star" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}" class="${isStarred ? "is-on" : ""}">${isStarred ? "已藏手账" : "收藏"}</button>
+        ${isUserNote ? "" : `<button type="button" data-xy-act="regen" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}" ${loading ? "disabled" : ""}>换一句</button>`}
+        <button type="button" data-xy-act="copy" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}">复制</button>
+        <button type="button" data-xy-act="del" data-xy-floor="${floorId}" data-xy-id="${esc(it.id)}">移除</button>
+      </div>
+    </div>`;
+  }
+
+  const _mountXiaoyi0 = mountXiaoyiInlineNotesForMes;
+  mountXiaoyiInlineNotesForMes = function (mes, id, mObj, raw) {
+    const foldMode = data.settings.xiaoyiFold || "jj_badge";
+    const mesText = mes?.querySelector?.(".mes_text");
+    if (!mesText) return;
+    const activeInp = UI_DOC.activeElement;
+    if ((activeInp?.classList?.contains("pd-xy-askinp") || activeInp?.classList?.contains("pd-xy-comp-inp")) && mesText.contains(activeInp)) return;
+
+    const curXyName = getXiaoyiName();
+    const escCurXy = reEsc(curXyName);
+    const rawHintRe = new RegExp(`<!--\\s*(?:XY|xiaoyi|小意|${escCurXy})\\s*[:：]|pd-xy-raw|<(?:xiaoyi|小意|${escCurXy})[\\s>]|\\[(?:xiaoyi|小意|${escCurXy})\\]`, "i");
+    const isGeneratingNow = isHostGeneratingNow();
+    let rec = F("xiaoyi") ? getXiaoyiFloorRecord(id, mObj, false) : null;
+    if (F("xiaoyi") && raw && rawHintRe.test(raw) && !isGeneratingNow) {
+      if (!rec || !rec.items?.length) {
+        const parsedInline = extractInlineXiaoyiFromRawText(raw, curXyName);
+        if (parsedInline.items.length) {
+          rec = getXiaoyiFloorRecord(id, mObj, true);
+          rec.items = parsedInline.items;
+          rec.updatedAt = new Date().toISOString();
+          setTimeout(() => { if (isScriptAlive()) ingestInlineXiaoyiFromFloor(id, true).catch(() => {}); }, 50);
+        }
+      }
+    }
+
+    if (foldMode !== "jj_badge") {
+      mesText.querySelectorAll(".pd-xy-jj-badge,.pd-xy-jj-drawer,.pd-xy-para-add,.pd-xy-comp-drawer").forEach(n => n.remove());
+      clearXiaoyiQuoteHighlights(mesText);
+      return _mountXiaoyi0(mes, id, mObj, raw);
+    }
+
+    mesText.querySelectorAll(".pd-xiaoyi-note,.pd-xiaoyi-fallback").forEach(n => n.remove());
+    const items = (!rec || rec.hidden) ? [] : (rec.items || []);
+    const paraTrigOn = F("xiaoyi") && data.settings.xiaoyiParaTrigger !== false && !isGeneratingNow;
+    const compKey = (xyComposerTarget && xyComposerTarget.floorId === id) ? String(xyComposerTarget.pIdx) : "";
+    const sw = mObj?.swipe_id ?? 0;
+
+    const openSig = items.map(it => `${it.id}:${xyOpenStateMap.get(it.id) ? 1 : 0}:${it.starred ? 1 : 0}:${it.text.length}:${(it.replies || []).length}:${xyLoadingIds.has(it.id) ? 1 : 0}`).join(",");
+    const sig = `JJ|${id}|${sw}|${raw.length}|${curXyName}|${paraTrigOn ? 1 : 0}|${xyReplyingId}|C:${compKey}|${openSig}`;
+    if (mesText.dataset.pdXySig === sig) return;
+
+    mesText.querySelectorAll(".pd-xy-jj-badge,.pd-xy-jj-drawer,.pd-xy-para-add,.pd-xy-comp-drawer").forEach(n => n.remove());
+    clearXiaoyiQuoteHighlights(mesText);
+
+    const domParas = collectDomProseParagraphs(mesText);
+    if (!domParas.length) {
+      if (items.length) _mountXiaoyi0(mes, id, mObj, raw);
+      return;
+    }
+
+    const grouped = new Map();
+    for (const it of items) {
+      let targetPara = null;
+      const qNorm = normXiaoyiMatchStr(it.quote);
+      const aNorm = normXiaoyiMatchStr(it.anchor);
+      if (qNorm.length >= 4) targetPara = domParas.find(dp => normXiaoyiMatchStr(dp.text).includes(qNorm)) || null;
+      if (!targetPara && aNorm.length >= 5) targetPara = domParas.find(dp => normXiaoyiMatchStr(dp.text).includes(aNorm.slice(0, 14))) || null;
+      if (!targetPara) {
+        let bestSc = 0;
+        for (const dp of domParas) {
+          const sc = Math.max(calcBigramOverlap(it.quote, dp.text), calcBigramOverlap(it.anchor, dp.text));
+          if (sc > bestSc && sc >= 0.34) { bestSc = sc; targetPara = dp; }
+        }
+      }
+      if (!targetPara) targetPara = domParas[Math.min(domParas.length - 1, Math.max(0, Number(it.pIdx) || 0))];
+      if (!grouped.has(targetPara.pIdx)) grouped.set(targetPara.pIdx, { para: targetPara, list: [] });
+      grouped.get(targetPara.pIdx).list.push(it);
+    }
+
+    for (const dp of domParas) {
+      const grp = grouped.get(dp.pIdx);
+      let insertAfterEl = dp.el;
+
+      if (grp && grp.list.length) {
+        const pList = grp.list;
+        const totalNotes = pList.reduce((acc, it) => acc + 1 + (it.replies?.length || 0), 0);
+        const anyStar = pList.some(it => it.starred);
+        const isOpen = pList.some(it => !!xyOpenStateMap.get(it.id) || xyReplyingId === it.id);
+
+        if (isOpen) {
+          for (const it of pList) if (it.quote) highlightQuoteInParagraph(dp.el, it.quote);
+        }
+
+        const badge = UI_DOC.createElement("button");
+        badge.type = "button";
+        badge.className = `pd-xy-jj-badge ${isOpen ? "is-open" : ""} ${anyStar ? "is-starred" : ""}`;
+        badge.dataset.pdInst = PD_INSTANCE_ID;
+        badge.dataset.xyJjToggle = `${id}:${dp.pIdx}`;
+        badge.dataset.xyIds = pList.map(x => x.id).join(",");
+        badge.title = isOpen ? `收起${curXyName}段评` : `展开${curXyName}段评（共 ${totalNotes} 条）`;
+        badge.innerHTML = `<span class="pd-xy-jj-name">${esc(curXyName)}</span><span class="pd-xy-jj-cnt">${totalNotes}</span>`;
+        dp.el.appendChild(badge);
+
+        if (isOpen) {
+          const drawer = UI_DOC.createElement("div");
+          drawer.className = "pd-xy-jj-drawer";
+          drawer.dataset.pdInst = PD_INSTANCE_ID;
+          drawer.innerHTML = `<div class="pd-xy-jj-head">
+              <span class="pd-xy-badge"><i class="pd-xy-dot"></i>${esc(curXyName)} · 段评书笺</span>
+              <div style="display:flex;gap:6px;align-items:center">
+                <button type="button" class="pd-xy-jj-miniact" data-xy-para-open="${id}:${dp.pIdx}">+ 追评此段</button>
+                <button type="button" class="pd-xy-jj-miniact" data-xy-jj-close="${pList.map(x => x.id).join(",")}" data-xy-floor="${id}">收起</button>
+              </div>
+            </div>
+            <div class="pd-xy-jj-body">${pList.map(it => buildSingleXiaoyiItemCardHtml(id, it, curXyName, true)).join("")}</div>`;
+          insertAfterEl.insertAdjacentElement("afterend", drawer);
+          insertAfterEl = drawer;
+        }
+      } else if (paraTrigOn) {
+        const addBtn = UI_DOC.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "pd-xy-para-add";
+        addBtn.dataset.pdInst = PD_INSTANCE_ID;
+        addBtn.dataset.xyParaOpen = `${id}:${dp.pIdx}`;
+        addBtn.title = `召唤${curXyName}品评此段，或写下你的读书眉批`;
+        addBtn.textContent = "评";
+        dp.el.appendChild(addBtn);
+      }
+
+      if (xyComposerTarget && xyComposerTarget.floorId === id && xyComposerTarget.pIdx === dp.pIdx) {
+        const comp = UI_DOC.createElement("div");
+        comp.className = "pd-xy-comp-drawer";
+        comp.dataset.pdInst = PD_INSTANCE_ID;
+        comp.innerHTML = `<div class="pd-xy-jj-head">
+            <strong>第 ${dp.pIdx + 1} 段 · 伴读共评</strong>
+            <button type="button" class="pd-xy-jj-miniact" data-xy-comp-act="close" data-xy-floor="${id}">关闭</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            <input type="text" class="pd-xy-comp-inp" data-xy-floor="${id}" data-xy-pidx="${dp.pIdx}" value="${esc(xyComposerDraft)}" placeholder="写下你对这段的吐槽或批注（也可留空直接点右侧召唤${esc(curXyName)}）…" style="flex:1;min-width:180px">
+          </div>
+          <div class="pd-xy-comp-acts">
+            <button type="button" data-xy-comp-act="summon" data-xy-floor="${id}" data-xy-pidx="${dp.pIdx}">让${esc(curXyName)}评此段</button>
+            <button type="button" data-xy-comp-act="co-chat" data-xy-floor="${id}" data-xy-pidx="${dp.pIdx}">写下并让${esc(curXyName)}接话</button>
+            <button type="button" data-xy-comp-act="save-self" data-xy-floor="${id}" data-xy-pidx="${dp.pIdx}">仅存我的手账 (0 Token)</button>
+          </div>`;
+        insertAfterEl.insertAdjacentElement("afterend", comp);
+      }
+    }
+    mesText.dataset.pdXySig = sig;
+  };
+
+  function onV20HostClick(e) {
+    if (!isScriptAlive()) return;
+    const jjBtn = e.target?.closest?.("button[data-xy-jj-toggle]");
+    if (jjBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const [fidStr] = (jjBtn.dataset.xyJjToggle || "").split(":");
+      const ids = (jjBtn.dataset.xyIds || "").split(",").filter(Boolean);
+      const anyOpen = ids.some(x => !!xyOpenStateMap.get(x));
+      ids.forEach(x => xyOpenStateMap.set(x, !anyOpen));
+      const mt = UI_DOC.querySelector(`.mes[mesid="${fidStr}"] .mes_text`);
+      if (mt) delete mt.dataset.pdXySig;
+      renderInlineHuds();
+      return;
+    }
+    const jjClose = e.target?.closest?.("button[data-xy-jj-close]");
+    if (jjClose) {
+      e.preventDefault(); e.stopPropagation();
+      const ids = (jjClose.dataset.xyJjClose || "").split(",").filter(Boolean);
+      ids.forEach(x => xyOpenStateMap.set(x, false));
+      const mt = UI_DOC.querySelector(`.mes[mesid="${jjClose.dataset.xyFloor}"] .mes_text`);
+      if (mt) delete mt.dataset.pdXySig;
+      renderInlineHuds();
+      return;
+    }
+    const starBtn = e.target?.closest?.('button[data-xy-act="star"]');
+    if (starBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const fid = Number(starBtn.dataset.xyFloor), nid = starBtn.dataset.xyId;
+      const rec = getXiaoyiFloorRecord(fid, null, false);
+      const it = rec?.items?.find(x => x.id === nid);
+      if (it) {
+        it.starred = !it.starred;
+        saveData();
+        const mt = UI_DOC.querySelector(`.mes[mesid="${fid}"] .mes_text`);
+        if (mt) delete mt.dataset.pdXySig;
+        renderInlineHuds();
+        toast(it.starred ? "已收入小意随笔手账收藏夹" : "已移出手账收藏夹", "info");
+      }
+      return;
+    }
+    const paraOpen = e.target?.closest?.("button[data-xy-para-open]");
+    if (paraOpen) {
+      e.preventDefault(); e.stopPropagation();
+      const [fStr, pStr] = (paraOpen.dataset.xyParaOpen || "").split(":");
+      const fid = Number(fStr), pidx = Number(pStr);
+      if (xyComposerTarget && xyComposerTarget.floorId === fid && xyComposerTarget.pIdx === pidx) {
+        xyComposerTarget = null; xyComposerDraft = "";
+      } else {
+        xyComposerTarget = { floorId: fid, pIdx: pidx };
+        xyComposerDraft = "";
+      }
+      const mt = UI_DOC.querySelector(`.mes[mesid="${fid}"] .mes_text`);
+      if (mt) delete mt.dataset.pdXySig;
+      renderInlineHuds();
+      if (xyComposerTarget) {
+        setTimeout(() => UI_DOC.querySelector(`.mes[mesid="${fid}"] .pd-xy-comp-inp`)?.focus?.(), 25);
+      }
+      return;
+    }
+    const compBtn = e.target?.closest?.("button[data-xy-comp-act]");
+    if (compBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const act = compBtn.dataset.xyCompAct;
+      const fid = Number(compBtn.dataset.xyFloor), pidx = Number(compBtn.dataset.xyPidx);
+      const inp = UI_DOC.querySelector(`.mes[mesid="${fid}"] .pd-xy-comp-inp`);
+      const val = (inp ? inp.value : xyComposerDraft).trim();
+      const mt = UI_DOC.querySelector(`.mes[mesid="${fid}"] .mes_text`);
+      if (act === "close") {
+        xyComposerTarget = null; xyComposerDraft = "";
+        if (mt) delete mt.dataset.pdXySig;
+        renderInlineHuds();
+        return;
+      }
+      const m = tryCall(() => getChatMessages(fid)[0], null);
+      const paras = extractParagraphsForXiaoyi(fid, msgText(m));
+      const targetPara = paras[Math.min(Math.max(0, pidx || 0), Math.max(0, paras.length - 1))];
+      if (!m || !targetPara) return;
+
+      if (act === "summon") {
+        xyComposerTarget = null; xyComposerDraft = "";
+        if (mt) delete mt.dataset.pdXySig;
+        renderInlineHuds();
+        generateXiaoyiForSnippet(fid, val || targetPara.text.slice(0, 68));
+        return;
+      }
+      if (!val) return toast("请先输入你的段落批注内容", "warning");
+      const rec = getXiaoyiFloorRecord(fid, m, true);
+      rec.hidden = false;
+      rec.updatedAt = new Date().toISOString();
+      const newNote = {
+        id: "xy_" + uid(),
+        pIdx: targetPara.pIdx,
+        anchor: targetPara.text.slice(0, 26),
+        quote: targetPara.text.slice(0, 22),
+        text: val,
+        author: "user",
+        starred: act === "save-self",
+        replies: []
+      };
+      rec.items.push(newNote);
+      rec.items.sort((a, b) => a.pIdx - b.pIdx);
+      xyOpenStateMap.set(newNote.id, true);
+      xyComposerTarget = null; xyComposerDraft = "";
+      saveData();
+      if (mt) delete mt.dataset.pdXySig;
+      renderInlineHuds();
+      if (act === "co-chat") {
+        xyLoadingIds.add(newNote.id);
+        renderInlineHuds();
+        const xyName = getXiaoyiName(), key = chatKey();
+        const modeKey = data.settings.xiaoyiMode || "roast";
+        const modeObj = XIAOYI_MODES.find(x => x[0] === modeKey) || XIAOYI_MODES[0];
+        const customRule = String(data.settings.xiaoyiPrompt || "").trim();
+        enqueue("小意接话", async () => {
+          try {
+            const sys = `你是「${xyName}」，正在小说段落旁与读者共读接话的单人伴读知己。【口吻：${modeObj[1]}】${modeKey === "custom" ? (customRule || "自然鲜活的单人伴读口吻。") : modeObj[2]}\n请紧扣这段原文细节，自然回应读者的段评（18~75字），严禁水军烂梗与任何 Emoji，只输出回应正文。`;
+            const usr = `【所评正文段落】\n${targetPara.text}\n\n【读者刚写下的段评】\n${val}`;
+            const ans = cleanAnalysisAnswer(await callAI(sys, usr, "小意接话")).replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "").trim();
+            if (ans && chatKey() === key) {
+              newNote.replies.push({ role: "xy", text: ans });
+              saveData();
+            }
+          } finally {
+            xyLoadingIds.delete(newNote.id);
+            const mt2 = UI_DOC.querySelector(`.mes[mesid="${fid}"] .mes_text`);
+            if (mt2) delete mt2.dataset.pdXySig;
+            scheduleHudRefresh();
+          }
+        });
+      } else {
+        toast("已存入本段书笺与随笔手账（0 Token）", "success");
+      }
+    }
+  }
+  function onV20HostInput(e) {
+    if (e.target?.classList?.contains("pd-xy-comp-inp")) xyComposerDraft = e.target.value;
+  }
+  UI_DOC.addEventListener("click", onV20HostClick, true);
+  UI_DOC.addEventListener("input", onV20HostInput, true);
+
+  const _syncXiaoyiDom0 = syncXiaoyiPanelFromDom;
+  syncXiaoyiPanelFromDom = function () {
+    _syncXiaoyiDom0();
+    if (!modalNode) return;
+    if (q("#pd-xy-paratrig")) data.settings.xiaoyiParaTrigger = q("#pd-xy-paratrig").checked;
+    if (q("#pd-xy-quotehl")) data.settings.xiaoyiQuoteHl = q("#pd-xy-quotehl").checked;
+  };
+
+  const _renderXiaoyiWorkbench0 = renderXiaoyiWorkbench;
+  renderXiaoyiWorkbench = function (simple = false) {
+    const base = _renderXiaoyiWorkbench0(simple);
+    const s = data.settings, xyName = getXiaoyiName();
+    const starredList = collectAllStarredXiaoyiNotes();
+    const extraSwitches = `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px">
+      ${check("pd-xy-paratrig", s.xiaoyiParaTrigger !== false, "未评段落末尾悬停显示「评」轻触加评角标")}
+      ${check("pd-xy-quotehl", s.xiaoyiQuoteHl !== false, "展开晋江段尾角标时柔光高亮段内对应原句")}
+    </div>`;
+    const subSwitch = `<div class="pd-seg-bar" style="margin-top:10px">
+      <button type="button" class="${xyWorkbenchTab === "floor" ? "on" : ""}" data-act="pd-xy-wbtab" data-id="floor">当前楼层段评</button>
+      <button type="button" class="${xyWorkbenchTab === "starred" ? "on" : ""}" data-act="pd-xy-wbtab" data-id="starred">手账收藏夹 (${starredList.length})</button>
+    </div>`;
+    const starredHtml = xyWorkbenchTab === "starred"
+      ? (starredList.length
+        ? `<div class="cs-list" style="margin-top:8px">${starredList.map(({ floor, item }) => `
+            <div class="cs-item" style="padding:10px 12px;background:var(--cs-bg);border-left:2.5px solid var(--cs-accent)">
+              <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
+                <span class="cs-muted">#${floor} 楼 · 第 ${(item.pIdx ?? 0) + 1} 段${item.quote ? ` · 「${esc(item.quote.slice(0, 22))}」` : ""}</span>
+                <button type="button" class="cs-btn line" style="padding:2px 8px;font-size:10.5px" data-act="pd-xy-unstar" data-id="${floor}:${esc(item.id)}">取消收藏</button>
+              </div>
+              <div style="font-size:12px;line-height:1.6">${esc(item.text)}</div>
+              ${(item.replies?.length) ? `<div class="cs-muted" style="margin-top:5px;font-size:11px">${item.replies.map(r => `<div><b>${esc(r.role === "user" ? "我" : xyName)}：</b>${esc(r.text)}</div>`).join("")}</div>` : ""}
+            </div>`).join("")}</div>`
+        : `<div class="cs-empty" style="padding:16px 10px">手账收藏夹暂无条目。在正文展开段评后点击「收藏」，即可将精彩眉批永久收纳于此。</div>`)
+      : "";
+
+    let patched = base;
+    if (simple) {
+      patched = patched.replace(
+        options([["teaser","半行微露（点击展开）"],["mini","极简角标（零剧透）"],["open","默认展开卡片"]], s.xiaoyiFold || "teaser"),
+        options([["jj_badge","晋江段尾角标（推荐）"],["teaser","半行微露条"],["mini","极简段下角标"],["open","默认展开眉批"]], s.xiaoyiFold || "jj_badge")
+      );
+    }
+    return patched + extraSwitches + subSwitch + starredHtml;
+  };
+
+  // -------- 5. 规则页（极简版 + 专业版）挂载双语括号对白隔离卡片 & 记忆页自动拾取状态 --------
+  function renderBilingualDialogueCard(simple = false) {
+    const s = data.settings;
+    const lockMode = s.quoteLockMode || "hard_bilingual";
+    return modCard(
+      "dialogueSafe",
+      "旁白 / 台词双轨隔离与双语括号对白保护",
+      "自动识别引号台词及双语卡括号内的中文台词译文，校对改稿时物理锁死括号对白绝不误改",
+      () => `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 11px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border);margin-bottom:8px">
+          ${check("pd-bilingual-paren", s.bilingualParenSafe !== false, "<b>双语卡括号对白联动识别</b>（自动保护 \"...\"（中文台词）、跨行括号译文及混译括号内的“中文台词”，同时正常校对纯旁白翻译）")}
+        </div>
+        <div class="cs-grid">
+          <div>
+            <label style="margin-top:0">校对修改正文时的台词锁死策略</label>
+            <select id="pd-quotelock">${options([
+              ["hard_bilingual", "物理硬锁死双语括号对白 + 引号双轨隔离（推荐）"],
+              ["hard_all", "物理硬锁死全部引号台词与双语括号对白（台词一字不动）"],
+              ["soft", "仅提示词与本地规则软隔离（允许修正台词错字）"]
+            ], lockMode)}</select>
+          </div>
+          <div>
+            <label style="margin-top:0">普通引号台词禁词放行范围</label>
+            <select id="pd-quotescope">${options([
+              ["punct", "标点禁令仅管旁白，台词保留原语气标点"],
+              ["words", "全部禁词均放行台词（仅审查引号外旁白）"]
+            ], s.quoteScope || "punct")}</select>
+          </div>
+        </div>
+        ${simple ? "" : acts(btn("pd-quotescope-save", "保存对白隔离设置", "soft"))}`,
+      "rules-scope"
+    );
+  }
+
+  VIEWS.rules = () => {
+    if (isSimpleUi()) return renderLiveBanRuleCard(true) + renderBilingualDialogueCard(true) + prevViews.rules();
+    return renderLiveBanRuleCard(false) + renderBilingualDialogueCard(false) + prevViews.rules();
+  };
+
+  const _storyViewV19 = VIEWS.story;
+  VIEWS.story = () => {
+    tryCall(() => autoPickupAllChatSummaries("打开记忆面板"), null);
+    return _storyViewV19()
+      .replace(/提取楼层原摘要 \(0 Token(?: · 保留多层)?\)/g, "全量重扫历史摘要 (0 Token · 新楼已自动拾取)");
+  };
+
+  // -------- 6. 新增「日志」分页（实时问题反映 + 文字/多图上传反馈中心） --------
+  if (!SIMPLE_TABS.some(t => t[0] === "logs")) SIMPLE_TABS.push(["logs", "日志"]);
+  if (!TABS.some(t => t[0] === "logs")) TABS.push(["logs", "日志"]);
+
+  function estimateStorageKb() {
+    try {
+      let chars = 0;
+      const ls = UI_DOC.defaultView?.localStorage || localStorage;
+      for (let i = 0; i < ls.length; i++) {
+        const k = ls.key(i) || "";
+        chars += k.length + (ls.getItem(k) || "").length;
+      }
+      return Math.round((chars * 2) / 1024);
+    } catch { return 0; }
+  }
+
+  function buildDiagnosticSnapshot() {
+    const s = data.settings;
+    const routesSummary = {};
+    for (const [rk] of API_ROUTE_MODULES) {
+      const rid = s.apiRoutes?.[rk] || "current";
+      const ch = (s.apiChannels || []).find(c => c.id === rid);
+      routesSummary[rk] = ch ? `副API:${ch.name || "未命名"}(${ch.model || "未填模型"})` : `主API(${detectActiveMainModelName() || "跟随酒馆"})`;
+    }
+    return {
+      version: PD_VER_20,
+      exportedAt: new Date().toISOString(),
+      runtime: (typeof getIframeName === "function" && tryCall(() => getIframeName(), "")) ? "TavernHelper-Iframe" : "SillyTavern-NativeExtension",
+      uiMode: isSimpleUi() ? "simple" : "pro",
+      viewport: `${HOST_WIN.innerWidth || 0}x${HOST_WIN.innerHeight || 0}`,
+      userAgent: String(HOST_WIN.navigator?.userAgent || "").slice(0, 180),
+      storageUsedKb: estimateStorageKb(),
+      autoCheck: !!data.autoCheck,
+      memAutoExtractOn: s.memAutoExtractOn !== false,
+      bilingualParenSafe: s.bilingualParenSafe !== false,
+      quoteLockMode: s.quoteLockMode || "hard_bilingual",
+      xiaoyiMode: `${s.xiaoyiMode || "roast"} / ${s.xiaoyiFold || "jj_badge"} / auto:${!!s.xiaoyiAuto}`,
+      stylesCount: (data.styles || []).length,
+      activeBlacklistsCount: (data.blacklists || []).filter(b => b.enabled !== false).length,
+      chatFloorsCount: tryCall(() => getLastMessageId() + 1, 0),
+      pendingQueueCount: tryCall(() => pendList().length, 0),
+      routes: routesSummary
+    };
+  }
+
+  async function compressFeedbackImage(fileObj) {
+    const dataUrlRaw = await new Promise((resolve, reject) => {
+      const fr = new (HOST_WIN.FileReader || FileReader)();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("读取图片失败"));
+      fr.readAsDataURL(fileObj);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const im = new (HOST_WIN.Image || Image)();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("不支持的图片格式（若为 HEIC 请转换为 JPG/PNG 或直接粘贴截图）"));
+      im.src = dataUrlRaw;
+    });
+    const maxEdge = 1440;
+    let w = img.naturalWidth || img.width || 800;
+    let h = img.naturalHeight || img.height || 600;
+    if (Math.max(w, h) > maxEdge) {
+      const scale = maxEdge / Math.max(w, h);
+      w = Math.round(w * scale);
+      h = Math.round(h * scale);
+    }
+    const cv = UI_DOC.createElement("canvas");
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const outUrl = cv.toDataURL("image/jpeg", 0.85);
+    const sizeKb = Math.max(1, Math.round((outUrl.length * 0.75) / 1024));
+    return {
+      id: "img_" + uid(),
+      name: (fileObj.name || `截图_${pdFeedbackDraft.images.length + 1}`).replace(/\.[^.]+$/, "") + ".jpg",
+      dataUrl: outUrl,
+      width: w,
+      height: h,
+      sizeKb
+    };
+  }
+
+  function dataUrlToUint8(dataUrl) {
+    const b64 = String(dataUrl || "").split(",")[1] || "";
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
+
+  const FB_CATS = [
+    ["bug", "功能异常 / 报错"],
+    ["dialogue", "双语卡 / 对白隔离"],
+    ["memory", "自动拾取摘要 / 记忆"],
+    ["xiaoyi", "小意段评交互"],
+    ["proof", "正文校对与禁词"],
+    ["ui", "界面排版与防误触"],
+    ["suggest", "新功能与优化建议"]
+  ];
+
+  function buildFeedbackMarkdownReport() {
+    const catName = FB_CATS.find(c => c[0] === pdFeedbackDraft.category)?.[1] || "问题反馈";
+    const snap = buildDiagnosticSnapshot();
+    const lines = [
+      `# Plot detector v${PD_VER_20} 用户反馈与诊断报告`,
+      `- 反馈时间：${new Date().toLocaleString()}`,
+      `- 问题分类：${catName}`,
+      `- 附带截图：${pdFeedbackDraft.images.length} 张`,
+      ``,
+      `## 一、使用者反馈说明`,
+      pdFeedbackDraft.text.trim() || "（未填写文字说明，请查看所附截图或下方运行日志）"
+    ];
+    if (pdFeedbackDraft.includeLogs) {
+      lines.push(
+        ``,
+        `## 二、环境自检快照（已自动脱敏，不含 API Key 与聊天原文）`,
+        "```json",
+        JSON.stringify(snap, null, 2),
+        "```",
+        ``,
+        `## 三、近期实时运行日志（最近 ${Math.min(60, pdLogs.length)} 条）`,
+        ...pdLogs.slice(-60).reverse().map(l => {
+          const tStr = new Date(l.ts).toLocaleTimeString();
+          const cntStr = (l.cnt || 1) > 1 ? ` (×${l.cnt})` : "";
+          return `- [${tStr}] [${l.lv.toUpperCase()}] [${l.tag}] ${l.msg}${cntStr}${l.detail ? `\n  > 详情：${l.detail.replace(/\s+/g, " ").slice(0, 320)}` : ""}`;
+        })
+      );
+    }
+    return lines.join("\n");
+  }
+
+  VIEWS.logs = () => {
+    pdUnreadErrors = 0;
+    const usedKb = estimateStorageKb();
+    const errCnt = pdLogs.filter(x => x.lv === "error").length;
+    const warnCnt = pdLogs.filter(x => x.lv === "warn").length;
+    const fq = pdLogSearch.trim().toLowerCase();
+    const shownLogs = pdLogs.filter(x => {
+      if (pdLogFilterLv !== "all" && x.lv !== pdLogFilterLv) return false;
+      if (fq && !`${x.tag} ${x.msg} ${x.detail}`.toLowerCase().includes(fq)) return false;
+      return true;
+    }).slice().reverse();
+
+    const healthStrip = `<div class="pd-kv-strip" style="margin-bottom:12px">
+      <div class="pd-kv-cell"><span>运行状态</span><strong>${errCnt ? `检出 ${errCnt} 条异常` : "运行正常 · 无未解报错"}</strong></div>
+      <div class="pd-kv-cell"><span>浏览器存储占用</span><strong>约 ${usedKb.toLocaleString()} KB${usedKb > 4200 ? "（接近上限）" : ""}</strong></div>
+      <div class="pd-kv-cell pd-kv-wide"><span>自动化守护</span><strong>摘要自动拾取 · ${data.settings.bilingualParenSafe !== false ? "双语括号锁死" : "常规对白"} · ${getXiaoyiName()}段评</strong></div>
+    </div>`;
+
+    const logRowsHtml = shownLogs.length ? `<div class="cs-list" style="max-height:290px;overflow-y:auto;margin-top:8px">${shownLogs.slice(0, 120).map(item => {
+      const lvLabel = item.lv === "error" ? "错误" : item.lv === "warn" ? "警告" : item.lv === "ok" ? "正常" : "记录";
+      const lvClass = item.lv === "error" ? "is-err" : item.lv === "warn" ? "is-warn" : item.lv === "ok" ? "is-ok" : "";
+      return `<div class="pd-rtlog-item ${lvClass}">
+        <div class="cs-row" style="flex-wrap:wrap;gap:6px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="pd-rtlog-badge ${lvClass}">${lvLabel}</span>
+            <strong style="font-size:12px">${esc(item.tag)}</strong>
+            ${item.cnt > 1 ? `<span class="cs-pill">×${item.cnt}</span>` : ""}
+            ${item.chat ? `<span class="cs-muted">${esc(item.chat)}</span>` : ""}
+          </div>
+          <span class="cs-muted">${new Date(item.ts).toLocaleTimeString()}</span>
+        </div>
+        <div class="pd-rtlog-msg">${esc(item.msg)}</div>
+        ${item.detail ? `<details style="margin-top:4px"><summary class="cs-muted" style="cursor:pointer;font-size:10.8px">展开技术堆栈 / 诊断详情</summary><pre class="pd-rtlog-pre">${esc(item.detail)}</pre></details>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<div class="cs-empty" style="padding:18px 10px">当前筛选条件下暂无日志记录。脚本当时出现的任何报错、拦截、超时或自动拾取流水都会在此实时反映。</div>`;
+
+    const liveLogCard = card("实时运行诊断日志（自动反映脚本问题与拦截原因）", `
+      ${healthStrip}
+      <div class="cs-row" style="flex-wrap:wrap;gap:8px">
+        <div class="pd-chip-bar" style="margin:0">
+          ${[
+            ["all", `全部 (${pdLogs.length})`],
+            ["error", `错误 (${errCnt})`],
+            ["warn", `警告 (${warnCnt})`],
+            ["info", "运行流水"]
+          ].map(([k, lbl]) => `<button type="button" class="pd-chip ${pdLogFilterLv === k ? "on" : ""}" data-act="pd-log-filter" data-id="${k}">${lbl}</button>`).join("")}
+        </div>
+        <input id="pd-log-search" type="text" value="${esc(pdLogSearch)}" placeholder="搜索报错关键词或模块…" style="flex:1;min-width:150px;padding:6px 10px">
+      </div>
+      ${logRowsHtml}
+      ${acts(
+        btn("pd-log-selfcheck", "立即执行环境自检", "soft") +
+        (pdLogs.length ? btn("pd-log-copy", "复制脱敏日志", "line") + btn("pd-log-clear", "清空日志", "danger") : "")
+      )}
+    `);
+
+    const thumbsHtml = pdFeedbackDraft.images.length
+      ? `<div class="pd-fb-gallery">${pdFeedbackDraft.images.map(im => `
+          <div class="pd-fb-thumb">
+            <img src="${im.dataUrl}" alt="${esc(im.name)}">
+            <div class="pd-fb-thumb-meta">
+              <span title="${esc(im.name)}">${esc(im.name)}</span>
+              <span class="cs-muted">${im.width}×${im.height} · ${im.sizeKb}KB</span>
+            </div>
+            <button type="button" class="pd-fb-thumb-del" data-act="pd-fb-img-del" data-id="${esc(im.id)}" aria-label="移除截图">×</button>
+          </div>`).join("")}</div>`
+      : "";
+
+    const feedbackCard = card("问题反馈与截图上传（打包图文与实时日志发给作者）", `
+      <p class="cs-muted" style="margin:0 0 8px">遇到问题或有修改建议时，可在下方填写说明并上传/粘贴截图。打包导出时会自动附上脱敏后的实时运行日志与环境快照（绝不包含任何 API Key 与聊天正文隐私）。</p>
+      <div class="cs-grid">
+        <div>
+          <label style="margin-top:0">反馈问题分类</label>
+          <select id="pd-fb-cat">${options(FB_CATS, pdFeedbackDraft.category)}</select>
+        </div>
+        <div style="display:flex;align-items:flex-end">
+          ${check("pd-fb-inclogs", pdFeedbackDraft.includeLogs !== false, "自动附带脱敏运行日志与环境诊断快照")}
+        </div>
+      </div>
+      <label>问题描述 / 复现步骤 / 建议文字</label>
+      <textarea id="pd-fb-text" style="min-height:96px" placeholder="请描述当时遇到了什么问题、期望的效果，或直接在此按 Ctrl+V 粘贴剪贴板截图…">${esc(pdFeedbackDraft.text)}</textarea>
+
+      <div id="pd-fb-dropzone" class="pd-fb-drop">
+        <div><strong>上传或粘贴问题截图（已附加 ${pdFeedbackDraft.images.length} 张）</strong></div>
+        <p class="cs-muted" style="margin:4px 0 8px">支持点击选择多张手机/电脑截图、拖拽图片到此处，或在当前页按 Ctrl+V 直接粘贴截图</p>
+        ${btn("pick", "+ 选择截图文件（可多选）", "soft", "pd-fb-file-inp")}${file("pd-fb-file-inp", "image/*")}
+      </div>
+      ${thumbsHtml}
+
+      ${acts(
+        btn("pd-fb-export-zip", "打包下载图文反馈包 (.zip · 推荐)") +
+        btn("pd-fb-export-html", "导出单页图文反馈卡 (.html)", "soft") +
+        btn("pd-fb-copy-md", "复制文字与日志摘要", "line") +
+        ((pdFeedbackDraft.text || pdFeedbackDraft.images.length) ? btn("pd-fb-reset", "清空草稿", "danger") : "")
+      )}
+
+      <details id="pd-fb-wh-det" class="pd-mini-drawer" style="margin-top:10px" ${pdFeedbackDraft.webhookOpen ? "open" : ""}>
+        <summary style="cursor:pointer;font-size:11.5px;color:var(--cs-muted);font-weight:600">可选：通过 Webhook 一键直发图文反馈（支持 Discord Webhook / 自定义收集地址）</summary>
+        <label style="margin-top:6px">反馈接收 Webhook URL（配置后可连同截图与日志文件一键直发）</label>
+        <input id="pd-fb-wh-url" type="text" value="${esc(data.settings.feedbackWebhookUrl || "")}" placeholder="https://discord.com/api/webhooks/...">
+        ${acts(btn("pd-fb-send-wh", pdFeedbackDraft.sending ? "正在发送反馈…" : "立即直发图文反馈", "soft"))}
+      </details>
+    `);
+
+    return liveLogCard + feedbackCard;
+  };
+
+  const _refreshStudioHeader0 = refreshStudioHeader;
+  refreshStudioHeader = function () {
+    _refreshStudioHeader0();
+    if (!modalNode) return;
+    const verEl = modalNode.querySelector(".pd-head-tag.is-ver");
+    if (verEl) verEl.textContent = `版本 ${PD_VER_20}`;
+    const nav = modalNode.querySelector(".cs-tabs");
+    if (nav) {
+      const simple = isSimpleUi();
+      const countCols = nav.querySelectorAll(".cs-tab").length;
+      nav.style.gridTemplateColumns = `repeat(${simple ? Math.min(6, countCols) : 6}, minmax(0, 1fr))`;
+      const logTabBtn = nav.querySelector('.cs-tab[data-tab="logs"]');
+      if (logTabBtn && pdUnreadErrors > 0 && activeTab !== "logs" && !logTabBtn.querySelector(".pd-tab-badge")) {
+        logTabBtn.insertAdjacentHTML("beforeend", `<span class="pd-tab-badge warn" title="${pdUnreadErrors} 条新异常日志">${pdUnreadErrors}</span>`);
+      }
+    }
+  };
+
+  const _syncDrafts0 = syncCurrentTabDrafts;
+  syncCurrentTabDrafts = function () {
+    _syncDrafts0();
+    if (!modalNode) return;
+    if (activeTab === "rules") {
+      if (q("#pd-bilingual-paren")) data.settings.bilingualParenSafe = q("#pd-bilingual-paren").checked;
+      if (q("#pd-quotelock")) data.settings.quoteLockMode = q("#pd-quotelock").value || "hard_bilingual";
+    } else if (activeTab === "logs") {
+      if (q("#pd-fb-cat")) pdFeedbackDraft.category = q("#pd-fb-cat").value || "bug";
+      if (q("#pd-fb-inclogs")) pdFeedbackDraft.includeLogs = q("#pd-fb-inclogs").checked;
+      if (q("#pd-fb-text")) pdFeedbackDraft.text = q("#pd-fb-text").value;
+      if (q("#pd-fb-wh-det")) pdFeedbackDraft.webhookOpen = q("#pd-fb-wh-det").open;
+      if (q("#pd-fb-wh-url")) data.settings.feedbackWebhookUrl = q("#pd-fb-wh-url").value.trim();
+    }
+  };
+
+  async function ingestFeedbackFiles(fileList) {
+    const files = [...(fileList || [])].filter(f => f && (/^image\//i.test(f.type || "") || /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(f?.name || "")));
+    if (!files.length) return toast("请选择图片格式文件（PNG / JPG / WebP）", "warning");
+    let added = 0;
+    for (const f of files.slice(0, 8 - pdFeedbackDraft.images.length)) {
+      try {
+        const item = await compressFeedbackImage(f);
+        pdFeedbackDraft.images.push(item);
+        added++;
+      } catch (err) {
+        toast(`${f.name || "截图"}处理失败：${err.message || err}`, "error");
+      }
+    }
+    if (modalNode && activeTab === "logs") renderTab();
+    if (added) toast(`已添加 ${added} 张反馈截图`, "success");
+  }
+
+  Object.assign(ACTIONS, {
+    "pd-goto-logs"() {
+      syncCurrentTabDrafts();
+      activeTab = "logs";
+      pdUnreadErrors = 0;
+      renderTab();
+    },
+    "pd-quotescope-save"() {
+      if (q("#pd-quotescope")) data.settings.quoteScope = q("#pd-quotescope").value || "punct";
+      if (q("#pd-bilingual-paren")) data.settings.bilingualParenSafe = q("#pd-bilingual-paren").checked;
+      if (q("#pd-quotelock")) data.settings.quoteLockMode = q("#pd-quotelock").value || "hard_bilingual";
+      invalidateLiveRulesCache();
+      syncBanPreGenInjection();
+      rerender();
+      toast("旁白/台词双轨与双语括号对白保护设置已保存", "success");
+    },
+    "pd-xy-wbtab"(tabKey) {
+      syncXiaoyiPanelFromDom();
+      xyWorkbenchTab = tabKey === "starred" ? "starred" : "floor";
+      renderTab();
+    },
+    "pd-xy-unstar"(composite) {
+      const [fStr, nid] = String(composite || "").split(":");
+      const rec = getXiaoyiFloorRecord(Number(fStr), null, false);
+      const it = rec?.items?.find(x => x.id === nid);
+      if (it) {
+        it.starred = false;
+        saveData();
+        scheduleHudRefresh();
+        renderTab();
+      }
+    },
+    "pd-log-filter"(lv) {
+      syncCurrentTabDrafts();
+      pdLogFilterLv = ["all", "error", "warn", "info"].includes(lv) ? lv : "all";
+      renderTab();
+    },
+    "pd-log-selfcheck"() {
+      const snap = buildDiagnosticSnapshot();
+      const notes = [
+        `运行模式=${snap.runtime}`,
+        `存储占用=${snap.storageUsedKb}KB`,
+        `聊天楼层=${snap.chatFloorsCount}层`,
+        `生效禁词表=${snap.activeBlacklistsCount}张`
+      ];
+      const picked = autoPickupAllChatSummaries("手动自检");
+      if (picked > 0) notes.push(`刚刚补拾取摘要=${picked}条`);
+      pdLog("ok", "环境自检", `自检通过：${notes.join(" · ")}`, snap);
+      renderTab();
+      toast("环境健康自检已完成并写入实时日志", "success");
+    },
+    async "pd-log-copy"() {
+      const txt = pdLogs.slice(-80).reverse().map(l =>
+        `[${new Date(l.ts).toLocaleString()}] [${l.lv.toUpperCase()}] [${l.tag}] ${l.msg}${l.cnt > 1 ? ` (x${l.cnt})` : ""}${l.detail ? `\n  ${l.detail}` : ""}`
+      ).join("\n");
+      try {
+        await HOST_WIN.navigator.clipboard.writeText(txt || "暂无日志");
+        toast("已复制脱敏运行日志到剪贴板", "success");
+      } catch { toast("浏览器限制剪贴板写入，请使用下方打包下载", "warning"); }
+    },
+    "pd-log-clear"() {
+      pdLogs = [];
+      pdUnreadErrors = 0;
+      safeStorageSet(RTLOG_KEY, "[]");
+      renderTab();
+      toast("实时运行日志已清空", "info");
+    },
+    "pd-fb-img-del"(imgId) {
+      syncCurrentTabDrafts();
+      pdFeedbackDraft.images = pdFeedbackDraft.images.filter(x => x.id !== imgId);
+      renderTab();
+    },
+    "pd-fb-reset"() {
+      pdFeedbackDraft.text = "";
+      pdFeedbackDraft.images = [];
+      renderTab();
+    },
+    async "pd-fb-copy-md"() {
+      syncCurrentTabDrafts();
+      const md = buildFeedbackMarkdownReport();
+      try {
+        await HOST_WIN.navigator.clipboard.writeText(md);
+        toast("已复制反馈说明与脱敏诊断日志（如有截图可在聊天中一并粘贴发送）", "success");
+      } catch { toast("剪贴板受限，请点「打包下载图文反馈包 (.zip)」", "warning"); }
+    },
+    "pd-fb-export-zip"() {
+      syncCurrentTabDrafts();
+      if (!pdFeedbackDraft.text.trim() && !pdFeedbackDraft.images.length && !pdLogs.length) {
+        return toast("请先填写反馈文字或上传一张问题截图", "warning");
+      }
+      const entries = [["反馈说明与诊断报告.md", buildFeedbackMarkdownReport()]];
+      if (pdFeedbackDraft.includeLogs) {
+        entries.push(["runtime_logs.json", JSON.stringify({ snapshot: buildDiagnosticSnapshot(), logs: pdLogs }, null, 2)]);
+      }
+      pdFeedbackDraft.images.forEach((im, idx) => {
+        entries.push([`screenshots/${String(idx + 1).padStart(2, "0")}_${im.name}`, dataUrlToUint8(im.dataUrl)]);
+      });
+      const blob = buildZipStoreBlob(entries, "application/zip");
+      const url = URL.createObjectURL(blob);
+      const a = UI_DOC.createElement("a");
+      a.href = url;
+      a.download = `PlotDetector_问题反馈包_${localTodayDateKey()}.zip`;
+      UI_DOC.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      toast("已生成图文反馈包 (.zip)，可直接发送给作者", "success");
+    },
+    "pd-fb-export-html"() {
+      syncCurrentTabDrafts();
+      if (!pdFeedbackDraft.text.trim() && !pdFeedbackDraft.images.length && !pdLogs.length) {
+        return toast("请先填写反馈文字或上传一张问题截图", "warning");
+      }
+      const catName = FB_CATS.find(c => c[0] === pdFeedbackDraft.category)?.[1] || "问题反馈";
+      const snap = buildDiagnosticSnapshot();
+      const htmlDoc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plot detector 反馈报告</title>
+      <style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f6f4f0;color:#2f2c2a;max-width:860px;margin:24px auto;padding:0 16px;line-height:1.6}
+      .card{background:#fcfbf9;border:1px solid #e6e1da;border-radius:14px;padding:16px 18px;margin-bottom:14px}
+      h1{font-size:20px;margin:0 0 6px}h2{font-size:14.5px;margin:0 0 10px;color:#524b46}
+      pre{background:#f1eee8;padding:10px;border-radius:9px;overflow:auto;font-size:11.5px;white-space:pre-wrap}
+      .imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+      .imgs img{width:100%;border-radius:10px;border:1px solid #e6e1da}
+      .lg{padding:7px 10px;border-radius:8px;background:#f6f4f0;border:1px solid #e6e1da;margin-bottom:6px;font-size:12px}
+      .lg.error{border-color:#c98a86;background:#fbf3f2}.lg.warn{border-color:#c8a87e;background:#fbf7f0}</style></head><body>
+      <div class="card"><h1>Plot detector v${esc(PD_VER_20)} 图文反馈卡</h1><div style="font-size:12px;color:#8c857e">时间：${esc(new Date().toLocaleString())} · 分类：${esc(catName)}</div></div>
+      <div class="card"><h2>使用者反馈描述</h2><div style="white-space:pre-wrap">${esc(pdFeedbackDraft.text.trim() || "（未填写文字说明）")}</div></div>
+      ${pdFeedbackDraft.images.length ? `<div class="card"><h2>附带问题截图（${pdFeedbackDraft.images.length} 张）</h2><div class="imgs">${pdFeedbackDraft.images.map(im => `<figure style="margin:0"><img src="${im.dataUrl}"><figcaption style="font-size:11px;color:#8c857e;margin-top:4px">${esc(im.name)}</figcaption></figure>`).join("")}</div></div>` : ""}
+      ${pdFeedbackDraft.includeLogs ? `<div class="card"><h2>脱敏环境诊断快照</h2><pre>${esc(JSON.stringify(snap, null, 2))}</pre></div>
+      <div class="card"><h2>近期实时运行日志（${pdLogs.length} 条）</h2>${pdLogs.slice(-80).reverse().map(l => `<div class="lg ${esc(l.lv)}"><b>[${esc(l.lv.toUpperCase())}] [${esc(l.tag)}]</b> ${esc(new Date(l.ts).toLocaleTimeString())} — ${esc(l.msg)}${l.detail ? `<pre style="margin:5px 0 0">${esc(l.detail)}</pre>` : ""}</div>`).join("") || "<div>暂无日志</div>"}</div>` : ""}
+      </body></html>`;
+      const url = URL.createObjectURL(new Blob([htmlDoc], { type: "text/html;charset=utf-8" }));
+      const a = UI_DOC.createElement("a");
+      a.href = url;
+      a.download = `PlotDetector_图文反馈卡_${localTodayDateKey()}.html`;
+      UI_DOC.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      toast("已导出单页图文反馈卡 (.html)", "success");
+    },
+    async "pd-fb-send-wh"() {
+      syncCurrentTabDrafts();
+      const whUrl = String(data.settings.feedbackWebhookUrl || "").trim();
+      if (!/^https?:\/\//i.test(whUrl)) return toast("请先填写有效的 https:// Webhook 接收地址", "warning");
+      if (!pdFeedbackDraft.text.trim() && !pdFeedbackDraft.images.length) return toast("请填写反馈内容或附加截图后再发送", "warning");
+      saveData();
+      pdFeedbackDraft.sending = true;
+      renderTab();
+      try {
+        const fd = new (HOST_WIN.FormData || FormData)();
+        const catName = FB_CATS.find(c => c[0] === pdFeedbackDraft.category)?.[1] || "问题反馈";
+        const summaryContent = `**[Plot detector v${PD_VER_20} 反馈 · ${catName}]**\n${(pdFeedbackDraft.text || "（附截图反馈）").slice(0, 1650)}`;
+        fd.append("payload_json", JSON.stringify({ content: summaryContent }));
+        if (pdFeedbackDraft.includeLogs) {
+          fd.append("files[0]", new Blob([buildFeedbackMarkdownReport()], { type: "text/markdown;charset=utf-8" }), "feedback_report.md");
+        }
+        pdFeedbackDraft.images.slice(0, 8).forEach((im, idx) => {
+          fd.append(`files[${idx + 1}]`, new Blob([dataUrlToUint8(im.dataUrl)], { type: "image/jpeg" }), im.name);
+        });
+        const resp = await getHostFetchFn()(whUrl, { method: "POST", body: fd });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        pdLog("ok", "反馈直发", "图文反馈已成功通过 Webhook 投递");
+        toast("反馈与截图已成功发送", "success");
+      } catch (err) {
+        pdLog("error", "反馈直发", `Webhook 投递失败：${err.message || err}`);
+        toast(`直发失败（${err.message || err}），建议使用「打包下载图文反馈包 (.zip)」发送`, "warning");
+      } finally {
+        pdFeedbackDraft.sending = false;
+        if (modalNode && activeTab === "logs") renderTab();
+      }
+    }
+  });
+
+  // -------- 7. 额外样式挂载（晋江段尾微章、锚句柔光高亮、日志与截图反馈画廊） --------
+  const V20_MODAL_CSS = `
+  #cs-root .pd-rtlog-item{padding:9px 12px;border-radius:11px;background:var(--cs-bg);border:1px solid var(--cs-border);font-size:11.8px}
+  #cs-root .pd-rtlog-item.is-err{border-color:color-mix(in srgb,#a86460 46%,var(--cs-border));background:color-mix(in srgb,#a86460 8%,var(--cs-panel))}
+  #cs-root .pd-rtlog-item.is-warn{border-color:color-mix(in srgb,#a68256 45%,var(--cs-border));background:color-mix(in srgb,#a68256 8%,var(--cs-panel))}
+  #cs-root .pd-rtlog-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:600;background:color-mix(in srgb,var(--cs-muted) 16%,var(--cs-panel));color:var(--cs-muted)}
+  #cs-root .pd-rtlog-badge.is-err{background:rgba(168,100,96,.18);color:color-mix(in srgb,#964b47 85%,var(--cs-text))}
+  #cs-root .pd-rtlog-badge.is-warn{background:rgba(166,130,86,.18);color:color-mix(in srgb,#876438 85%,var(--cs-text))}
+  #cs-root .pd-rtlog-badge.is-ok{background:rgba(94,125,106,.16);color:color-mix(in srgb,#4a6b56 85%,var(--cs-text))}
+  #cs-root .pd-rtlog-msg{margin-top:4px;line-height:1.55;color:var(--cs-text);overflow-wrap:anywhere}
+  #cs-root .pd-rtlog-pre{margin:5px 0 0;padding:8px 10px;border-radius:8px;background:var(--cs-panel);border:1px solid var(--cs-border);font-size:10.8px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+  #cs-root .pd-fb-drop{margin-top:10px;padding:14px;border:1.5px dashed var(--cs-border);border-radius:12px;background:color-mix(in srgb,var(--cs-bg) 58%,var(--cs-panel));text-align:center;transition:border-color .16s}
+  #cs-root .pd-fb-drop.is-drag{border-color:var(--cs-accent);background:color-mix(in srgb,var(--cs-accent) 10%,var(--cs-panel))}
+  #cs-root .pd-fb-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px;margin-top:10px}
+  #cs-root .pd-fb-thumb{position:relative;border:1px solid var(--cs-border);border-radius:11px;overflow:hidden;background:var(--cs-bg);display:flex;flex-direction:column}
+  #cs-root .pd-fb-thumb img{width:100%;height:96px;object-fit:cover;display:block;background:var(--cs-panel)}
+  #cs-root .pd-fb-thumb-meta{padding:5px 8px;display:flex;flex-direction:column;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #cs-root .pd-fb-thumb-del{position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;background:rgba(36,32,28,.72)!important;color:#faf8f5!important;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0}
+  `;
+
+  const V20_HOST_CSS = `
+  .mes_text button.pd-xy-jj-badge{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 8px 1px 7px;border-radius:999px;border:1px solid color-mix(in srgb,var(--pd-accent) 32%,var(--pd-border));background:color-mix(in srgb,var(--pd-panel) 88%,var(--pd-bg));color:color-mix(in srgb,var(--pd-accent) 80%,var(--pd-text));font-size:11px;line-height:1.45;vertical-align:baseline;cursor:pointer;user-select:none;transition:all .15s ease;-webkit-tap-highlight-color:transparent}
+  .mes_text button.pd-xy-jj-badge:hover,.mes_text button.pd-xy-jj-badge.is-open{background:var(--pd-active);color:var(--pd-active-text);border-color:var(--pd-active)}
+  .mes_text button.pd-xy-jj-badge.is-starred{border-color:var(--pd-accent);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--pd-accent) 22%,transparent)}
+  .mes_text .pd-xy-jj-name{font-weight:600;letter-spacing:.01em}
+  .mes_text .pd-xy-jj-cnt{font-size:10.2px;opacity:.86;font-weight:600}
+  .mes_text button.pd-xy-para-add{display:inline-flex;align-items:center;justify-content:center;margin-left:6px;padding:0 6px;height:18px;border-radius:999px;border:1px dashed color-mix(in srgb,var(--pd-muted) 42%,var(--pd-border));background:transparent;color:var(--pd-muted);font-size:10.5px;line-height:1;vertical-align:baseline;cursor:pointer;opacity:0;transition:opacity .15s,border-color .15s,color .15s}
+  .mes_text p:hover > button.pd-xy-para-add,.mes_text blockquote:hover > button.pd-xy-para-add,.mes_text button.pd-xy-para-add:focus{opacity:.82}
+  .mes_text button.pd-xy-para-add:hover{opacity:1!important;border-color:var(--pd-accent);color:var(--pd-text)}
+  @media (hover:none){.mes_text button.pd-xy-para-add{opacity:.48}}
+  .mes_text mark.pd-xy-quote-hl{background:color-mix(in srgb,var(--pd-accent) 16%,transparent);color:inherit;border-bottom:1.5px solid color-mix(in srgb,var(--pd-accent) 62%,var(--pd-border));border-radius:2px;padding:0 1px}
+  .mes_text .pd-xy-jj-drawer,.mes_text .pd-xy-comp-drawer{margin:6px 0 14px;padding:10px 13px;border-radius:12px;background:color-mix(in srgb,var(--pd-panel) 94%,var(--pd-bg));border:1px solid var(--pd-border);border-left:2.5px solid var(--pd-accent);box-shadow:0 3px 12px rgba(36,32,28,.05);font-size:12.4px;line-height:1.65;color:var(--pd-text)}
+  .mes_text .pd-xy-jj-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;margin-bottom:7px;border-bottom:1px dashed color-mix(in srgb,var(--pd-border) 85%,transparent);font-size:11.5px;color:var(--pd-muted)}
+  .mes_text .pd-xy-jj-miniact{border:1px solid var(--pd-border);background:var(--pd-bg);color:var(--pd-muted);border-radius:999px;padding:1px 8px;font-size:10.8px;cursor:pointer}
+  .mes_text .pd-xy-jj-miniact:hover{border-color:var(--pd-accent);color:var(--pd-text)}
+  .mes_text .pd-xy-item-block + .pd-xy-item-block{margin-top:9px;padding-top:9px;border-top:1px dashed var(--pd-border)}
+  .mes_text .pd-xy-user-tag{color:color-mix(in srgb,var(--pd-accent) 82%,var(--pd-text));font-weight:600;margin-right:4px}
+  .mes_text .pd-xy-foot{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:5px;user-select:none}
+  .mes_text .pd-xy-foot button{border:0;background:transparent;color:var(--pd-muted);font-size:11px;padding:1px 6px;border-radius:5px;cursor:pointer}
+  .mes_text .pd-xy-foot button:hover,.mes_text .pd-xy-foot button.is-on{color:var(--pd-text);background:color-mix(in srgb,var(--pd-accent) 14%,transparent);font-weight:600}
+  .mes_text .pd-xy-comp-inp{width:100%;padding:6px 10px;border-radius:8px;border:1px solid var(--pd-border);background:var(--pd-bg);color:var(--pd-text);font:inherit;font-size:12px;outline:none}
+  .mes_text .pd-xy-comp-inp:focus{border-color:var(--pd-accent)}
+  .mes_text .pd-xy-comp-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;justify-content:flex-end}
+  .mes_text .pd-xy-comp-acts button{border:1px solid var(--pd-border);background:var(--pd-panel);color:var(--pd-text);border-radius:8px;padding:4px 10px;font-size:11.2px;cursor:pointer}
+  .mes_text .pd-xy-comp-acts button:first-child{background:var(--pd-active);color:var(--pd-active-text);border-color:var(--pd-active)}
+  `;
+
+  const _applyThemeV19 = applyTheme;
+  applyTheme = function () {
+    _applyThemeV19();
+    if (modalNode && !q("#pd-v20-modal-css")) {
+      const st = UI_DOC.createElement("style");
+      st.id = "pd-v20-modal-css";
+      st.textContent = V20_MODAL_CSS;
+      modalNode.appendChild(st);
+    }
+  };
+
+  const _ensureHostStyle0 = ensureHostStyle;
+  ensureHostStyle = function () {
+    _ensureHostStyle0();
+    let el = UI_DOC.getElementById("pd-v20-host-css");
+    if (!el) {
+      el = UI_DOC.createElement("style");
+      el.id = "pd-v20-host-css";
+      el.dataset.pdInst = PD_INSTANCE_ID;
+      (UI_DOC.head || UI_DOC.documentElement).appendChild(el);
+    }
+    if (el.textContent !== V20_HOST_CSS) el.textContent = V20_HOST_CSS;
+  };
+  ensureHostStyle();
+
+  const _openStudioV19 = openStudio;
+  openStudio = function () {
+    _openStudioV19();
+    if (!modalNode) return;
+
+    modalNode.addEventListener("input", e => {
+      if (e.target?.id === "pd-log-search") {
+        pdLogSearch = e.target.value || "";
+        const cursor = e.target.selectionStart;
+        renderTab();
+        const nextInp = q("#pd-log-search");
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(cursor, cursor); } catch {} }
+      } else if (e.target?.id === "pd-fb-text") {
+        pdFeedbackDraft.text = e.target.value;
+      }
+    });
+
+    modalNode.addEventListener("change", async e => {
+      const el = e.target;
+      if (!el) return;
+      if (el.id === "pd-fb-file-inp") {
+        e.stopImmediatePropagation();
+        await ingestFeedbackFiles(el.files);
+        el.value = "";
+        return;
+      }
+      if (["pd-bilingual-paren", "pd-quotelock", "pd-quotescope"].includes(el.id)) {
+        if (q("#pd-bilingual-paren")) data.settings.bilingualParenSafe = q("#pd-bilingual-paren").checked;
+        if (q("#pd-quotelock")) data.settings.quoteLockMode = q("#pd-quotelock").value || "hard_bilingual";
+        if (q("#pd-quotescope")) data.settings.quoteScope = q("#pd-quotescope").value || "punct";
+        invalidateLiveRulesCache();
+        syncBanPreGenInjection();
+        saveData();
+        return;
+      }
+      if (["pd-xy-paratrig", "pd-xy-quotehl"].includes(el.id)) {
+        syncXiaoyiPanelFromDom();
+        saveData();
+        scheduleHudRefresh();
+        return;
+      }
+      if (el.id === "pd-fb-cat") pdFeedbackDraft.category = el.value || "bug";
+      if (el.id === "pd-fb-inclogs") pdFeedbackDraft.includeLogs = el.checked;
+    }, true);
+
+    modalNode.addEventListener("paste", async e => {
+      if (activeTab !== "logs") return;
+      const items = [...(e.clipboardData?.items || [])];
+      const imgFiles = items.filter(it => it.kind === "file" && /^image\//i.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
+      if (imgFiles.length) {
+        e.preventDefault();
+        await ingestFeedbackFiles(imgFiles);
+      }
+    });
+
+    modalNode.addEventListener("dragover", e => {
+      const dz = e.target?.closest?.("#pd-fb-dropzone");
+      if (dz) { e.preventDefault(); dz.classList.add("is-drag"); }
+    });
+    modalNode.addEventListener("dragleave", e => {
+      const dz = e.target?.closest?.("#pd-fb-dropzone");
+      if (dz) dz.classList.remove("is-drag");
+    });
+    modalNode.addEventListener("drop", async e => {
+      const dz = e.target?.closest?.("#pd-fb-dropzone");
+      if (!dz) return;
+      e.preventDefault();
+      dz.classList.remove("is-drag");
+      if (e.dataTransfer?.files?.length) await ingestFeedbackFiles(e.dataTransfer.files);
+    });
+  };
+
+  const _cleanupV19 = cleanupPdInstance;
+  cleanupPdInstance = function () {
+    try {
+      SCRIPT_WIN.removeEventListener("error", onGlobalRuntimeErr);
+      SCRIPT_WIN.removeEventListener("unhandledrejection", onGlobalRuntimeErr);
+      UI_DOC.removeEventListener("click", onV20HostClick, true);
+      UI_DOC.removeEventListener("input", onV20HostInput, true);
+    } catch {}
+    try {
+      UI_DOC.querySelectorAll("#pd-v20-host-css,.pd-xy-jj-badge,.pd-xy-jj-drawer,.pd-xy-para-add,.pd-xy-comp-drawer").forEach(n => n.remove());
+      UI_DOC.querySelectorAll(".mes_text").forEach(mt => clearXiaoyiQuoteHighlights(mt));
+    } catch {}
+    return _cleanupV19();
+  };
+  HOST_WIN.__pdCleanup = cleanupPdInstance;
+
+  setTimeout(() => {
+    if (!isScriptAlive()) return;
+    autoPickupAllChatSummaries("脚本启动");
+    syncXiaoyiPreGenInjection();
+    scheduleHudRefresh();
+  }, 500);
+  pdLog("ok", "系统启动", `Plot detector v${PD_VER_20} 已就绪（自动拾取摘要 · 双语括号硬锁死 · 晋江式小意段评）`);
+})();
 
 })();
