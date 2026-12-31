@@ -1,7 +1,14 @@
-/* Plot detector (v2.0.5) — Host Extension Menu Styling */
+/* =====================================================================
+ * Plot detector (v2.0.5) —— 酒馆原生扩展菜单样式表 (style.css)
+ * 作用说明：
+ *   1. #pd-ext-menu-item：让酒馆输入框旁魔法棒「扩展菜单」中的 Plot detector 图标与文字垂直居中对齐；
+ *   2. #pd-ext-settings-drawer .menu_button：为右侧扩展设置抽屉中的「打开 Plot detector 工作台」按钮设置手型点击光标。
+ *   （注：工作台弹窗、小意角标、0ms 划词胶囊与小狗浮球的动态主题样式由主脚本自动注入并随调色板实时同步）
+ * ===================================================================== */
 #pd-ext-menu-item {
   align-items: center;
 }
+
 #pd-ext-settings-drawer .menu_button {
   cursor: pointer;
 }
