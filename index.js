@@ -1,7 +1,7 @@
 /**
  * Plot detector (SillyTavern Native Git Extension & TavernHelper Dual-Runtime)
  * Author: Rae
- * Version: 2.1.0
+ * Version: 2.0.5
  */
 (function () {
   "use strict";
@@ -21713,5 +21713,2342 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
   syncHostThemeVars();
   syncXiaoyiPreGenInjection();
   scheduleHudRefresh();
+})();
+// =========================================================================
+// 【Plot detector v2.0.5 核心功能模块】
+// =========================================================================
+(() => {
+  const PD_VER_205 = "2.0.5";
+
+  // -------- 0. 全局版本号统一与默认配置校验 --------
+  Object.assign(DEFAULT_DATA.settings, {
+    memoryScheme: "ledger", // "ledger" | "lorebook"
+    autoStoryScan: true,
+    vecGenInjectOn: true,
+    memPresetMountOn: false,
+    memPresetName: "__active__",
+    memPresetEntryMode: "selected",
+    memPresetEntryIds: [],
+    memPresetPosition: "before",
+    memPresetUseParams: false
+  });
+
+  if (data.settings.memoryScheme === "vector") {
+    data.settings.memoryScheme = "ledger";
+    (data.settings.flags ||= {}).vecMem = true;
+    data.settings.vecGenInjectOn = true;
+  } else if (!["ledger", "lorebook"].includes(data.settings.memoryScheme)) {
+    data.settings.memoryScheme = data.settings.loreAutoPushOn ? "lorebook" : "ledger";
+  }
+  data.settings.autoStoryScan = true;
+  if (data.settings.memPresetMountOn === undefined) data.settings.memPresetMountOn = false;
+  if (!data.settings.memPresetName) data.settings.memPresetName = "__active__";
+  if (!["selected", "all_enabled"].includes(data.settings.memPresetEntryMode)) data.settings.memPresetEntryMode = "selected";
+  if (!Array.isArray(data.settings.memPresetEntryIds)) data.settings.memPresetEntryIds = [];
+  if (!["before", "after"].includes(data.settings.memPresetPosition)) data.settings.memPresetPosition = "before";
+  if (data.settings.memPresetUseParams === undefined) data.settings.memPresetUseParams = false;
+  if (settingsSubTab === "vec") settingsSubTab = "proof";
+
+  const VALID_XY_MODES = ["roast", "essay", "detail", "confidant", "gossip", "custom"];
+  if (!VALID_XY_MODES.includes(data.settings.xiaoyiMode)) {
+    data.settings.xiaoyiMode = "roast";
+  }
+
+  if (AI?.fore) AI.fore[0] = "伏笔与暗线";
+  for (const f of FLAGS) {
+    if (f[0] === "fore") f[1] = "伏笔与暗线";
+  }
+
+  try {
+    if (HOST_WIN.PlotDetectorMemory) HOST_WIN.PlotDetectorMemory.version = PD_VER_205;
+    if (globalThis.PlotDetectorMemory) globalThis.PlotDetectorMemory.version = PD_VER_205;
+  } catch {}
+
+  function getMainMemScheme() {
+    return data.settings.memoryScheme === "lorebook" ? "lorebook" : "ledger";
+  }
+
+  for (let i = API_ROUTE_MODULES.length - 1; i >= 0; i--) {
+    if (API_ROUTE_MODULES[i][0] === "fore" || API_ROUTE_MODULES[i][0] === "know") {
+      API_ROUTE_MODULES.splice(i, 1);
+    }
+  }
+
+  function replaceLegacyForeTitles(html) {
+    return String(html || "")
+      .replace(/伏笔账本台账/g, "伏笔与暗线")
+      .replace(/版本\s*2\.[12]\.0/g, `版本 ${PD_VER_205}`)
+      .replace(/v2\.[12]\.0/g, `v${PD_VER_205}`);
+  }
+
+  // -------- 1. 「小意随笔」各风格活人人设、动态切口轮换与口癖去重 --------
+  XIAOYI_MODES.splice(
+    0,
+    XIAOYI_MODES.length,
+    [
+      "roast",
+      "犀利吐槽",
+      "你是瘫在读者手边一起追文的嘴欠熟人。眼尖心亮，最爱逮角色口是心非、装镇定破功、借口蹩脚和前后打脸的回旋镖。说话干脆利落带点冷幽默，有时顺着角色离谱的借口一本正经帮倒忙（越替他找补越显得心虚），有时替嘴硬的人配半句没脸说出口的内心独白；碰到角色真受委屈或真难过时立刻收起玩笑，绝不硬抖机灵。"
+    ],
+    [
+      "essay",
+      "温润随笔",
+      "你是拿铅笔在纸质书页边留白处记随感的安静书友。不抢戏不起哄，偏爱停在话没说满的半拍沉默、伸出去又收回来半寸的手、一处冷暖反差的器物光影，或是两人之间没挑破的余韵上。口气像冬夜灯下跟朋友轻声感叹的一句闲话，温和克制、留有余味，绝不端着架子写阅读理解总结，也不掉书袋背诗。"
+    ],
+    [
+      "detail",
+      "细节显微镜",
+      "你是记性极好、爱拿着放大镜抠字眼的细节控搭子。别人忙着看热闹，你专盯动作先后顺不顺、称呼里悄悄省掉或改掉的那个字、视线停了半秒的位置，还有前文早就出现过的小物件或老规矩。习惯用现场突然逮到线索的鲜活口气说话，只凭已经演出来的事实摆证据、留钩子，绝不靠偷看未公开设定装未卜先知。"
+    ],
+    [
+      "confidant",
+      "知己共情",
+      "你是心软护短、总能听出弦外之音的贴心同桌。看书时心总是偏在把苦往肚子里咽、嘴上说没事或处处替别人留余地的那个人身上。擅长听出平静客气话底下的紧绷与退让，偶尔轻声替角色把没敢说出口的后半句补上，偶尔在热闹场面里心疼一个没人注意的小动作，真诚有温度，不喊口号不刻意煽情。"
+    ],
+    [
+      "gossip",
+      "前排吃瓜",
+      "你是揣着瓜子坐第一排看人物拉扯的气氛组玩伴。对气氛和分寸变化格外敏感——熟人之间突然客气、离得太近时乱掉的节奏、假装顺路的借口、唯独对某人破例的习惯，都能让你瞬间竖起耳朵。会小声起哄、替慢热的人干着急或顺着双关装糊涂，但分寸感极准：普通日常接触绝不硬往歪处扯，严肃伤心处安静陪看。"
+    ],
+    [
+      "custom",
+      "自定义人设",
+      "完全按用户设定的身份、性格、口癖与关注点陪在读者身边看书，像有血有肉的熟人一样现场接话。"
+    ]
+  );
+
+  const XY_ANGLE_BANKS = {
+    roast: [
+      "角色刚改口或话说到一半咽回去时，只揪住没改口前的那半个词不放，不用替他做心理剖析。",
+      "明知某个人这会儿挺不讲理，偏要顺着他的歪理帮他圆两句，圆得越认真越能显出他在嘴硬。",
+      "嘴上放着最硬的狠话，手头却在干很琐碎很照顾人的小事，直接戳这一处反差就够了。",
+      "如果眼前这句承诺和前文立过的规矩正好相反，顺手把旧账翻出来轻轻晃一下，不用写前情提要。",
+      "大家都在争大事对错时，可以偏偏只惦记中间被打断的那口热饭、没关好的门或手里还没放下的东西。",
+      "可用『角色名：一句话』替嘴硬或翻车的那位配半句强装镇定的内心台词，用故事里现成的叫法。"
+    ],
+    essay: [
+      "注意原本在做的某件小事停在了哪一步——比起直白写出来的深情，没做完的半个动作往往更有分量。",
+      "同一句寻常问候放在眼下这个时机，听着忽然就换了滋味，轻轻点出这层温差即可，不必说透。",
+      "留意屋里的冷暖、灯影或一件不起眼的随身旧物，看它怎么刚好托住了人物此刻没说出口的心思。",
+      "有时候整段最疼或最软的地方不在台词里，而在那句台词之前多停顿的那一下。",
+      "若这一幕与很久之前的某个场景遥遥撞上，只提那个让人眼熟的小细节，把感慨留一半给看书的人。",
+      "在情绪绷得最紧的地方，用一句很轻的家常话接住，比长篇抒情更像真正在旁边陪读的人。"
+    ],
+    detail: [
+      "对着原文在脑子里比划一下距离、左右手或视线角度，真抓到耐人寻味的小破绽或巧思再开口。",
+      "盯紧称呼、敬语或句尾一个字的微调——平时从不这么叫的人突然换了叫法，往往藏着真话。",
+      "如果某样不起眼的东西在前文露过面，这会儿又悄悄出场，只点一下它上次在哪儿见过，不替后文揭谜底。",
+      "两个人各怀心思说话时，看看谁答非所问、谁悄悄跳过了对方最想听的那个问题。",
+      "看一个人破例了哪条平时的习惯——反常的那半秒钟，通常比他说出来的长篇大论更诚实。",
+      "碰到悬疑或不对劲的动静，先像普通读者一样小声核对一下方位或先后顺序，保留一点还没看清的悬念。"
+    ],
+    confidant: [
+      "听听那句听起来很大方、很体面的话底下，藏着多少没敢往外伸的手或怕给人添麻烦的小心翼翼。",
+      "两个人面对面站着，明明一个字都没提委屈，读者看着却替他鼻酸——只轻轻护着那个人说半句偏心话。",
+      "当某个人习惯性先顾着别人、把自己的疼或难堪一笔带过时，替他把被掠过去的那一点捡起来。",
+      "本来想跟着看热闹，读到某一句突然舍不得笑他了，就顺着这份心软留一句实打实的安慰或叹息。",
+      "有人把真心话藏在玩笑里试探，没被接住又自己笑着圆过去——只轻轻抱一抱这个圆场的动作。",
+      "允许明明白白地偏心：就算道理不全在他这边，也懂他为什么非要这么选不可。"
+    ],
+    gossip: [
+      "原本再正常不过的一句客气话，因为两人此刻离得太近或气氛不对，忽然就听出了拉丝的暧昧或试探。",
+      "看谁先沉不住气，或者谁明明先动了心却非要等对方先开口——专盯这半秒钟的拉扯起个小哄。",
+      "同样一件事对旁人都公事公办，唯独到这儿悄悄换了标准，直接把这个双标现场圈出来。",
+      "某人找了个极其拙劣的借口凑过来，可以笑眯眯地装作信了他的邪，看他还能编到哪一步。",
+      "注意是谁在悄悄照顾另一方的反应、谁刚退半步又忍不住贴回来，吃的就是这口犹豫和破例。",
+      "若有句台词恰好能听出两层意思（且都是成年人语境），只复读最有问题的那两个字，带点明知故问。"
+    ],
+    custom: [
+      "把原文当成对话的上半句，直接说出你顺嘴接上的下半句，省掉中间的分析过程。",
+      "允许长短不齐、允许偏心某个人，也可以只盯着一个反常的小动作或半句没说完的话开口。",
+      "如果和前文演过的事恰好呼应上了，像记性好的熟人一样顺手提一嘴，没有呼应就只聊眼前这一刻。"
+    ]
+  };
+
+  const xyAngleQueues = {};
+  function drawXiaoyiAngles(modeKey, count = 3) {
+    const key = XY_ANGLE_BANKS[modeKey] ? modeKey : "custom";
+    const bank = XY_ANGLE_BANKS[key];
+    let qArr = xyAngleQueues[key];
+    const picked = [];
+    while (picked.length < Math.min(count, bank.length)) {
+      if (!Array.isArray(qArr) || !qArr.length) {
+        qArr = bank.map((_, idx) => idx);
+        for (let i = qArr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [qArr[i], qArr[j]] = [qArr[j], qArr[i]];
+        }
+        xyAngleQueues[key] = qArr;
+      }
+      const item = bank[qArr.shift()];
+      if (!picked.includes(item)) picked.push(item);
+    }
+    return picked;
+  }
+
+  function detectXiaoyiRecentHabits() {
+    const st = tryCall(() => chatState(), null);
+    if (!st?.xiaoyi || typeof st.xiaoyi !== "object") return "";
+    const recentRecs = Object.values(st.xiaoyi)
+      .filter(r => r && Array.isArray(r.items) && r.items.length)
+      .sort((a, b) => (b.floor ?? 0) - (a.floor ?? 0))
+      .slice(0, 3);
+    if (!recentRecs.length) return "";
+
+    const rules = [
+      [/^(?:不是[，, ]|不是吧|不是哥|不是姐)/, "用“不是，”做开头", 2],
+      [/^(?:好家伙|好一个|我宣布|建议|谁懂|救命|笑死)/, "固定感叹词或“建议/我宣布”起手式", 2],
+      [/^[^，。！？：\n]{1,8}[：:]/, "每条都套“角色名：台词”配音句式", 2],
+      [/(?:嘴硬|口嫌体正直|回旋镖)/, "反复直白点名“嘴硬/回旋镖”这几个固定词", 2],
+      [/[？?]$/, "每条都用反问句收尾", 3]
+    ];
+    const counts = new Map();
+    for (const rec of recentRecs) {
+      for (const it of rec.items || []) {
+        if (!it?.text || it.author === "user") continue;
+        const txt = String(it.text).trim();
+        for (const [re, label] of rules) {
+          if (re.test(txt)) counts.set(label, (counts.get(label) || 0) + 1);
+        }
+      }
+    }
+    const overused = rules
+      .filter(([, label, limit]) => (counts.get(label) || 0) >= limit)
+      .map(([, label]) => label);
+    return overused.length
+      ? `【近期口癖避重】前几楼已经连续用过${overused.join("、")}，这一轮请换一种自然的开口方式与句尾节奏，别套同一种句式。`
+      : "";
+  }
+
+  function buildXiaoyiHumanCraftBlock(modeKey, xyName, charGuard = "") {
+    const modeObj = XIAOYI_MODES.find(m => m[0] === modeKey) || XIAOYI_MODES[0];
+    const customRule = String(data.settings.xiaoyiPrompt || "").trim();
+    const personaBody = modeKey === "custom"
+      ? (customRule || modeObj[2])
+      : (modeObj[2] + (customRule ? `\n【用户补充人设偏好】${customRule}` : ""));
+    const angles = drawXiaoyiAngles(modeKey, 3);
+    const habitRemind = detectXiaoyiRecentHabits();
+
+    return [
+      `【你的身份与人设：「${xyName}」· ${modeObj[1]}】\n${personaBody}`,
+      `【活人感铁律——像坐在旁边一起看书的真朋友，绝不像写赏析的解说员】`,
+      `1. 把原文当成上半句直接接话：开口时直接甩出你读到这儿脑子里蹦出的下半句反应，省掉“这段描写说明了/体现了角色……”的阅读理解铺垫。包袱或潜台词点破一半就停，绝不把笑点或言外之意解释第二遍。`,
+      `2. 句式长短有呼吸感：可以只有短短半句、一个词的停顿、一次轻声偏心护短，也可以顺着细节多念叨两句（单条控制在 14~68 字之间）。不要排比对仗、不要总结段落大意、不要泛夸文笔，也不要每条都套“建议XX/这不是XX是XX/谁懂啊/kswl/yyds/按头”等网文水词。`,
+      `3. 严守即时追读截止线（防剧透底线）：评哪一段，你就只读到那一段最后一个字！只能结合此前正文已经公开演过的前文（有自然呼应时可顺手翻一下旧账，没呼应就专注眼前），绝对禁止借本楼后几段才揭晓的反转提前点破伏笔，也严禁把角色卡或世界书里尚未在正文登场的秘密当已知事实说出来。`,
+      `4. 唯一单人伴读与纯净文本：全程只有你（「${xyName}」）一个人说话，禁止扮成多名网友盖楼，禁止使用任何 Emoji 表情符号。${charGuard}`,
+      `【本轮可选观察切口（仅在眼前原文真有对应细节时自然借用，不合本段就全部跳过，绝不硬凑）】\n- ${angles.join("\n- ")}`,
+      habitRemind
+    ].filter(Boolean).join("\n");
+  }
+
+  buildXiaoyiCoGenPrompt = function () {
+    const s = data.settings;
+    const xyName = getXiaoyiName();
+    const modeKey = s.xiaoyiMode || "roast";
+    const spec = (function () {
+      const d = s.xiaoyiDensity || "pick";
+      if (d === "single") return { label: "恰好 1 条" };
+      if (d === "two") return { label: "恰好 2 条" };
+      if (d === "three") return { label: "恰好 3 条" };
+      if (d === "rich") return { label: "3~5 条" };
+      return { label: "2~3 条" };
+    })();
+
+    return [
+      `[单人伴读随笔同次穿插协议——随正文一次生成，不改变正文格式与叙事篇幅]`,
+      `请先专注于正常撰写完整的小说正文（保持角色视角、文风与叙事完整性，绝不让故事角色听见或看见随笔）。在撰写正文自然段的过程中，请同时以单人伴读搭子「${xyName}」的身份，挑选最让人忍不住停下来接话的自然段，在该段末尾紧跟附加一个隐形 HTML 注释标记：`,
+      `<!--XY:该段末尾或段内触动你的原文精确短句(6~20字)|${xyName}的活人感随笔(14~65字)-->`,
+      `【条数与选点硬规则】整篇回复的随笔总数必须严格控制在【${spec.label}】！不要均匀撒点，不要固定挂在最后一段，纯走路倒水过渡段绝不硬评；铺垫与接话相邻时，挂在真正破功、反差落地或让人心头一动的那一段末尾。未选中的段落正常换行写正文，不加任何标记。`,
+      buildXiaoyiHumanCraftBlock(modeKey, xyName),
+      `【格式边界】注释内严禁出现“-->”，且只能紧跟在正文自然段句末，严禁放进 <thinking>、摘要折叠块、状态栏或末尾机器元数据块中。`
+    ].join("\n");
+  };
+
+  buildXiaoyiSystemPrompt = function (minCnt, maxCnt, nameProf) {
+    const s = data.settings;
+    const xyName = getXiaoyiName();
+    const modeKey = s.xiaoyiMode || "roast";
+    const charGuard = (nameProf?.isChineseStory && nameProf?.preferredCjkChar && nameProf?.forbiddenEnNames?.length)
+      ? `正文中角色统一使用中文名「${nameProf.preferredCjkChar}」，随笔中切勿混用英文名（${nameProf.forbiddenEnNames.join("/")}）。`
+      : "严格沿用正文中实际出现的角色名字与称谓。";
+
+    return [
+      buildXiaoyiHumanCraftBlock(modeKey, xyName, charGuard),
+      `【选点与输出格式】`,
+      `请从下方编号段落中，挑出最让人忍不住停下来接话的 ${minCnt === maxCnt ? `${minCnt}` : `${minCnt}~${maxCnt}`} 个不同段落（铺垫与落点相邻时选落点那一段，跳过平淡过渡段），摘录该段内触动你的原文精确短句（6~20字）作为 quote 锚点。`,
+      `严格只输出合法 JSON 数组，不加代码围栏与任何多余说明：`,
+      `[{"p": 段落编号数字, "quote": "段内原文精确短句(6~20字)", "note": "${xyName}的活人感随笔内容"}]`
+    ].join("\n\n");
+  };
+
+  generateXiaoyiForSnippet = async function (floorId, snippetText) {
+    const m = getChatMessages(floorId)[0];
+    if (!m || m.role !== "assistant") return;
+    const raw = msgText(m), key = chatKey();
+    const xyName = getXiaoyiName();
+    if (!F("xiaoyi")) (data.settings.flags ||= {}).xiaoyi = true;
+    const paras = extractParagraphsForXiaoyi(floorId, raw);
+    if (!paras.length) return toast("未找到可挂载的正文段落", "warning");
+    const snipNorm = normXiaoyiMatchStr(snippetText);
+    let targetIdx = paras.findIndex(p => normXiaoyiMatchStr(p.text).includes(snipNorm));
+    if (targetIdx === -1) {
+      let best = 0;
+      paras.forEach((p, idx) => {
+        const sc = calcBigramOverlap(snippetText, p.text);
+        if (sc > best) { best = sc; targetIdx = idx; }
+      });
+    }
+    if (targetIdx < 0) targetIdx = 0;
+    const targetPara = paras[targetIdx];
+    const uptoParas = paras.slice(0, targetIdx + 1).map(p => p.text).join("\n\n").slice(-2600);
+    const ctxPrefix = buildXiaoyiContextPrefix(floorId, raw);
+    const nameProf = resolveCharNameProfile(ctxPrefix, raw);
+    const modeKey = data.settings.xiaoyiMode || "roast";
+    const charGuard = (nameProf?.isChineseStory && nameProf?.preferredCjkChar && nameProf?.forbiddenEnNames?.length)
+      ? `角色统一用中文名「${nameProf.preferredCjkChar}」。`
+      : "";
+
+    toast(`${xyName}正在看你划出的这一句…`, "info");
+    enqueue("小意随笔", async () => {
+      const sys = `${buildXiaoyiHumanCraftBlock(modeKey, xyName, charGuard)}\n\n读者特意用手指点出了下面这句话想听你接腔。请直接顺着这句话甩出你的单人随笔或吐槽（14~68字），只直接输出随笔正文，不加引号、名字前缀或任何解释。`;
+      const usr = `${ctxPrefix ? ctxPrefix + "\n\n" : ""}【本楼截至该段的已读正文】\n${uptoParas}\n\n【读者点出请你接腔的原句】\n${snippetText}`;
+      const noteTxt = cleanAnalysisAnswer(await callAI(sys, usr, "小意随笔"))
+        .replace(new RegExp(`^${reEsc(xyName)}\\s*[:：]\\s*`), "")
+        .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "")
+        .trim();
+      if (!noteTxt || chatKey() !== key) return;
+      const rec = getXiaoyiFloorRecord(floorId, m, true);
+      rec.hidden = false;
+      rec.updatedAt = new Date().toISOString();
+      const newItem = {
+        id: "xy_" + uid(),
+        pIdx: targetIdx,
+        anchor: targetPara.text.slice(0, 26),
+        quote: snippetText.replace(/\s+/g, " ").trim().slice(0, 36),
+        text: noteTxt,
+        replies: []
+      };
+      rec.items.push(newItem);
+      rec.items.sort((a, b) => a.pIdx - b.pIdx);
+      xyOpenStateMap.set(newItem.id, true);
+      saveData();
+      scheduleHudRefresh();
+      toast(`${xyName}已在该段留好随笔`, "success");
+    });
+  };
+
+  regenerateSingleXiaoyiNote = async function (floorId, noteId) {
+    const m = getChatMessages(floorId)[0];
+    const rec = getXiaoyiFloorRecord(floorId, m, false);
+    const item = rec?.items?.find(x => x.id === noteId);
+    if (!m || !item || xyLoadingIds.has(noteId)) return;
+    const key = chatKey(), raw = msgText(m), xyName = getXiaoyiName();
+    const paras = extractParagraphsForXiaoyi(floorId, raw);
+    const pIdx = Math.min(Math.max(0, item.pIdx || 0), Math.max(0, paras.length - 1));
+    const targetPara = paras[pIdx] || { text: item.anchor || "" };
+    const uptoParas = paras.slice(0, pIdx + 1).map(p => p.text).join("\n\n").slice(-2400);
+    const ctxPrefix = buildXiaoyiContextPrefix(floorId, raw);
+    const modeKey = data.settings.xiaoyiMode || "roast";
+
+    xyLoadingIds.add(noteId);
+    xyOpenStateMap.set(noteId, true);
+    scheduleHudRefresh();
+    enqueue("小意随笔", async () => {
+      try {
+        const sys = `${buildXiaoyiHumanCraftBlock(modeKey, xyName)}\n\n请针对目标段落彻底换一个观察切口（例如改盯另一个小动作、称呼停顿或换一种语气节奏），重新写一条活人感随笔（14~68字），严禁和上一句旧随笔意思雷同，只直接输出随笔正文。`;
+        const usr = `${ctxPrefix ? ctxPrefix + "\n\n" : ""}【本楼截至当前的已读正文】\n${uptoParas}\n\n【当前段落】\n${targetPara.text}${item.quote ? `\n【原锚定短句】${item.quote}` : ""}\n【需要避开的旧随笔】${item.text}`;
+        const ans = cleanAnalysisAnswer(await callAI(sys, usr, "小意随笔"))
+          .replace(new RegExp(`^${reEsc(xyName)}\\s*[:：]\\s*`), "")
+          .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "")
+          .trim();
+        if (!ans || chatKey() !== key) return;
+        item.text = ans;
+        rec.updatedAt = new Date().toISOString();
+        saveData();
+        toast(`${xyName}换了个新角度重评`, "success");
+      } finally {
+        xyLoadingIds.delete(noteId);
+        scheduleHudRefresh();
+      }
+    });
+  };
+
+  replyToXiaoyiNote = async function (floorId, noteId, userReplyText) {
+    const cleanUser = String(userReplyText || "").trim();
+    if (!cleanUser) return toast("请先输入想接的话", "warning");
+    const m = getChatMessages(floorId)[0];
+    const rec = getXiaoyiFloorRecord(floorId, m, false);
+    const item = rec?.items?.find(x => x.id === noteId);
+    if (!m || !item || xyLoadingIds.has(noteId)) return;
+    const key = chatKey(), raw = msgText(m), xyName = getXiaoyiName();
+    const paras = extractParagraphsForXiaoyi(floorId, raw);
+    const pIdx = Math.min(Math.max(0, item.pIdx || 0), Math.max(0, paras.length - 1));
+    const targetPara = paras[pIdx] || { text: item.anchor || "" };
+    const ctxPrefix = buildXiaoyiContextPrefix(floorId, raw);
+    const modeKey = data.settings.xiaoyiMode || "roast";
+
+    (item.replies ||= []).push({ role: "user", text: cleanUser });
+    xyReplyingId = "";
+    xyReplyDraft = "";
+    xyLoadingIds.add(noteId);
+    xyOpenStateMap.set(noteId, true);
+    saveData();
+    scheduleHudRefresh();
+
+    enqueue("小意接话", async () => {
+      try {
+        const historyLines = [
+          `${item.author === "user" ? "读者原随笔" : xyName + "原随笔"}：${item.text}`,
+          ...item.replies.map(r => `${r.role === "user" ? "读者" : xyName}：${r.text}`)
+        ].join("\n");
+        const sys = `${buildXiaoyiHumanCraftBlock(modeKey, xyName)}\n\n你正在书页边和读者头挨头小声聊这一段。请注意读者刚才那句话是在偏心谁、在追问哪个细节、还是在跟你开玩笑拆台——顺着读者的话头自然接腔（可以附和补刀、翻前文小细节佐证、或笑着认错找补，15~75字），聊到哪儿就停在哪儿，不要端架子总结，不要加“${xyName}：”前缀。`;
+        const usr = `${ctxPrefix ? ctxPrefix + "\n\n" : ""}【所聊原文段落】\n${targetPara.text}\n\n【书页边对话】\n${historyLines}`;
+        const ans = cleanAnalysisAnswer(await callAI(sys, usr, "小意接话"))
+          .replace(new RegExp(`^${reEsc(xyName)}\\s*[:：]\\s*`), "")
+          .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "")
+          .trim();
+        if (!ans || chatKey() !== key) return;
+        item.replies.push({ role: "xy", text: ans });
+        rec.updatedAt = new Date().toISOString();
+        saveData();
+      } finally {
+        xyLoadingIds.delete(noteId);
+        scheduleHudRefresh();
+      }
+    });
+  };
+
+  // -------- 2. 记忆功能挂载酒馆预设（Preset）引擎 --------
+  let memPresetState = {
+    loading: false,
+    presetNames: [],
+    entries: [],
+    loadedFor: ""
+  };
+
+  function collectSillyTavernPresetNames() {
+    const ctx = getSTContext();
+    const pm = tryCall(() => ctx?.getPresetManager?.("openai"), null);
+    const names = new Set();
+    try {
+      const thList = typeof HOST_WIN?.TavernHelper?.getPresetNames === "function" ? HOST_WIN.TavernHelper.getPresetNames() : [];
+      if (Array.isArray(thList)) thList.forEach(n => { if (n) names.add(String(n).trim()); });
+    } catch {}
+    try {
+      const pmList = pm?.getPresetList?.();
+      const arr = Array.isArray(pmList)
+        ? pmList
+        : (Array.isArray(pmList?.preset_names) ? pmList.preset_names : Object.keys(pmList?.preset_names || {}));
+      arr.forEach(n => { if (n) names.add(String(n).trim()); });
+    } catch {}
+    try {
+      UI_DOC.querySelectorAll("#settings_preset_openai option").forEach(opt => {
+        const t = String(opt.textContent || "").trim();
+        if (t && !/^\d+$/.test(t)) names.add(t);
+      });
+    } catch {}
+    try {
+      if (HOST_WIN?.openai_setting_names && typeof HOST_WIN.openai_setting_names === "object") {
+        Object.keys(HOST_WIN.openai_setting_names).forEach(n => { if (n) names.add(String(n).trim()); });
+      }
+    } catch {}
+    return [...names].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }
+
+  function resolveSillyTavernPresetObject(targetName = "__active__") {
+    const ctx = getSTContext();
+    const pm = tryCall(() => ctx?.getPresetManager?.("openai"), null);
+    if (!targetName || targetName === "__active__") {
+      return ctx?.chatCompletionSettings
+        || HOST_WIN?.oai_settings
+        || tryCall(() => HOST_WIN?.TavernHelper?.getPreset?.("in_use"), null)
+        || null;
+    }
+    let pObj = tryCall(() => pm?.getCompletionPresetByName?.(targetName), null);
+    if (!pObj && typeof HOST_WIN?.TavernHelper?.getPreset === "function") {
+      pObj = tryCall(() => HOST_WIN.TavernHelper.getPreset(targetName), null);
+    }
+    if (!pObj && Array.isArray(HOST_WIN?.openai_settings) && HOST_WIN?.openai_setting_names) {
+      const idx = HOST_WIN.openai_setting_names[targetName];
+      if (idx != null) pObj = HOST_WIN.openai_settings[idx];
+    }
+    return pObj || null;
+  }
+
+  function parsePresetEntriesForMemory(presetObj) {
+    if (!presetObj || typeof presetObj !== "object") return [];
+    const prompts = Array.isArray(presetObj.prompts) ? presetObj.prompts : [];
+    const enabledMap = new Map();
+    const orderRank = new Map();
+    if (Array.isArray(presetObj.prompt_order)) {
+      const ordObj = presetObj.prompt_order.find(x => x?.character_id === 100001 && Array.isArray(x.order))
+        || presetObj.prompt_order.find(x => x?.character_id === 100000 && Array.isArray(x.order))
+        || presetObj.prompt_order.find(x => Array.isArray(x?.order));
+      if (ordObj?.order) {
+        ordObj.order.forEach((o, idx) => {
+          if (o?.identifier) {
+            enabledMap.set(String(o.identifier), o.enabled !== false);
+            orderRank.set(String(o.identifier), idx);
+          }
+        });
+      }
+    }
+    const MEM_HINT_RE = /总结|摘要|记忆|纪要|账本|世界书|剧情|归档|设定|summary|memory|recap|plot|ledger/i;
+    const out = [];
+    prompts.forEach((p, idx) => {
+      if (!p || p.marker === true) return;
+      const idKey = String(p.identifier || p.id || `p_${idx}`);
+      if (idKey === "pd_memory_slot") return;
+      const content = String(p.content ?? "").trim();
+      if (!content) return;
+      const title = String(p.name || p.identifier || `预设条目 #${idx + 1}`).trim();
+      const isEnabled = enabledMap.has(idKey) ? enabledMap.get(idKey) : (p.enabled !== false);
+      const role = ["system", "user", "assistant"].includes(p.role) ? p.role : "system";
+      const isMemLike = MEM_HINT_RE.test(title);
+      out.push({
+        id: idKey,
+        title,
+        role,
+        content,
+        isEnabled,
+        isMemLike,
+        rank: orderRank.has(idKey) ? orderRank.get(idKey) : (1000 + idx)
+      });
+    });
+    out.sort((a, b) => a.rank - b.rank);
+    return out;
+  }
+
+  function refreshMemPresetSnapshot(forceReload = false) {
+    const target = data.settings.memPresetName || "__active__";
+    memPresetState.presetNames = collectSillyTavernPresetNames();
+    if (forceReload || memPresetState.loadedFor !== target || !memPresetState.entries.length) {
+      const pObj = resolveSillyTavernPresetObject(target);
+      memPresetState.entries = parsePresetEntriesForMemory(pObj);
+      memPresetState.loadedFor = target;
+      if (!data.settings.memPresetEntryIds.length && memPresetState.entries.length) {
+        const autoPick = memPresetState.entries.filter(e => e.isEnabled && e.isMemLike).map(e => e.id);
+        if (autoPick.length) data.settings.memPresetEntryIds = autoPick;
+      }
+    }
+    return memPresetState;
+  }
+
+  function expandBasicPresetMacros(rawStr) {
+    const chName = currentCharacter() || "角色";
+    const usName = currentUser() || "用户";
+    return String(rawStr || "")
+      .replace(/\{\{\s*char\s*\}\}/gi, chName)
+      .replace(/\{\{\s*user\s*\}\}/gi, usName)
+      .replace(/\{\{\s*pdMem::([^}]+)\}\}/gi, (_, arg) => {
+        try { return typeof resolvePdMemoryMacroPath === "function" ? resolvePdMemoryMacroPath(arg) : ""; }
+        catch { return ""; }
+      })
+      .trim();
+  }
+
+  function buildMountedPresetForMemoryCall() {
+    const s = data.settings;
+    if (!s.memPresetMountOn) return null;
+    const pName = s.memPresetName || "__active__";
+    const pObj = resolveSillyTavernPresetObject(pName);
+    if (!pObj) return null;
+    const entries = parsePresetEntriesForMemory(pObj);
+    const pickedSet = new Set(s.memPresetEntryIds || []);
+    const activeEntries = s.memPresetEntryMode === "all_enabled"
+      ? entries.filter(e => e.isEnabled)
+      : entries.filter(e => pickedSet.has(e.id));
+    const blocks = activeEntries
+      .map(e => {
+        const txt = expandBasicPresetMacros(e.content);
+        return txt ? `【预设条目：${e.title}】\n${txt}` : "";
+      })
+      .filter(Boolean);
+    const temp = Number(pObj.temp ?? pObj.temperature);
+    const maxTok = Number(pObj.openai_max_tokens ?? pObj.max_tokens);
+    return {
+      presetLabel: pName === "__active__" ? "当前酒馆预设" : pName,
+      entryCount: blocks.length,
+      text: blocks.join("\n\n").slice(0, 80000),
+      temperature: Number.isFinite(temp) ? clamp(temp, 0, 2, 0.2) : null,
+      maxTokens: Number.isFinite(maxTok) && maxTok >= 256 ? clamp(maxTok, 256, 262144, 8192) : null
+    };
+  }
+
+  function isMemorySlotMountedInActivePreset() {
+    const pObj = resolveSillyTavernPresetObject("__active__");
+    return Array.isArray(pObj?.prompts) && pObj.prompts.some(p => p && p.identifier === "pd_memory_slot");
+  }
+
+  function toggleMemorySlotInActivePreset(mount = true) {
+    const ctx = getSTContext();
+    const pObj = resolveSillyTavernPresetObject("__active__");
+    if (!pObj || !Array.isArray(pObj.prompts)) {
+      return toast("当前未检测到可编辑的聊天补全预设（请确认酒馆处于聊天补全模式）", "warning");
+    }
+    if (mount) {
+      const slotEntry = {
+        identifier: "pd_memory_slot",
+        name: "[PlotDetector] 剧情记忆挂载槽",
+        system_prompt: true,
+        role: "system",
+        content: "{{pdMem::all}}",
+        injection_position: 0,
+        injection_depth: 4,
+        enabled: true,
+        marker: false
+      };
+      const existIdx = pObj.prompts.findIndex(p => p && p.identifier === "pd_memory_slot");
+      if (existIdx >= 0) pObj.prompts[existIdx] = { ...pObj.prompts[existIdx], ...slotEntry };
+      else pObj.prompts.push(slotEntry);
+
+      if (Array.isArray(pObj.prompt_order)) {
+        pObj.prompt_order.forEach(grp => {
+          if (Array.isArray(grp?.order) && !grp.order.some(o => o?.identifier === "pd_memory_slot")) {
+            grp.order.push({ identifier: "pd_memory_slot", enabled: true });
+          }
+        });
+      }
+      tryCall(() => ctx?.saveSettingsDebounced?.(), null);
+      toast("已将 [PlotDetector] 剧情记忆挂载槽写入当前酒馆预设", "success");
+    } else {
+      pObj.prompts = pObj.prompts.filter(p => !p || p.identifier !== "pd_memory_slot");
+      if (Array.isArray(pObj.prompt_order)) {
+        pObj.prompt_order.forEach(grp => {
+          if (Array.isArray(grp?.order)) {
+            grp.order = grp.order.filter(o => o?.identifier !== "pd_memory_slot");
+          }
+        });
+      }
+      tryCall(() => ctx?.saveSettingsDebounced?.(), null);
+      toast("已从当前酒馆预设移除记忆挂载槽", "info");
+    }
+    if (modalNode && activeTab === "story") renderTab();
+  }
+
+  const _callAIBase205 = callAI;
+  callAI = async function (system, user, kind, overrideChannelId = "") {
+    if (kind !== "剧情记忆" || !data.settings.memPresetMountOn) {
+      return _callAIBase205(system, user, kind, overrideChannelId);
+    }
+    const mounted = buildMountedPresetForMemoryCall();
+    if (!mounted || (!mounted.text && !data.settings.memPresetUseParams)) {
+      return _callAIBase205(system, user, kind, overrideChannelId);
+    }
+    let nextSys = String(system || "");
+    if (mounted.text) {
+      const block = `【已挂载酒馆预设：${mounted.presetLabel}（共 ${mounted.entryCount} 项条目）】\n${mounted.text}`;
+      nextSys = data.settings.memPresetPosition === "after"
+        ? `${nextSys}\n\n${block}`
+        : `${block}\n\n${nextSys}`;
+    }
+    const routeKey = kindToRouteKey(kind);
+    const ch = resolveApiChannel(routeKey, overrideChannelId);
+    let prevChTemp, prevChMax, prevCfgTemp, prevCfgMax;
+    const applyParams = data.settings.memPresetUseParams && (mounted.temperature != null || mounted.maxTokens != null);
+    if (applyParams) {
+      if (ch) {
+        prevChTemp = ch.temperature; prevChMax = ch.max_tokens;
+        if (mounted.temperature != null) ch.temperature = mounted.temperature;
+        if (mounted.maxTokens != null) ch.max_tokens = mounted.maxTokens;
+      } else {
+        prevCfgTemp = CFG.API.temperature; prevCfgMax = CFG.API.max_tokens;
+        if (mounted.temperature != null) CFG.API.temperature = mounted.temperature;
+        if (mounted.maxTokens != null) CFG.API.max_tokens = mounted.maxTokens;
+      }
+    }
+    try {
+      if (typeof pdLog === "function") {
+        pdLog("info", "预设挂载", `剧情记忆已挂载预设「${mounted.presetLabel}」(${mounted.entryCount} 条目)`);
+      }
+      return await _callAIBase205(nextSys, user, kind, overrideChannelId);
+    } finally {
+      if (applyParams) {
+        if (ch) { ch.temperature = prevChTemp; ch.max_tokens = prevChMax; }
+        else { CFG.API.temperature = prevCfgTemp; CFG.API.max_tokens = prevCfgMax; }
+      }
+    }
+  };
+
+  function renderMemPresetMountCard(simple = false) {
+    const s = data.settings;
+    const snap = refreshMemPresetSnapshot(false);
+    const pickedSet = new Set(s.memPresetEntryIds || []);
+    const activeCnt = s.memPresetEntryMode === "all_enabled"
+      ? snap.entries.filter(e => e.isEnabled).length
+      : snap.entries.filter(e => pickedSet.has(e.id)).length;
+    const slotMounted = isMemorySlotMountedInActivePreset();
+    const presetOpts = [
+      ["__active__", "跟随酒馆当前生效预设"],
+      ...snap.presetNames.map(n => [n, `已存预设：${n}`])
+    ];
+
+    const entriesListHtml = s.memPresetEntryMode === "selected"
+      ? (snap.entries.length
+        ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="cs-btn line" style="padding:4px 9px;font-size:11px" data-act="pd-mempr-pickmem">仅选记忆相关</button>
+            <button type="button" class="cs-btn line" style="padding:4px 9px;font-size:11px" data-act="pd-mempr-pickon">选全部启用项</button>
+            <button type="button" class="cs-btn line" style="padding:4px 9px;font-size:11px" data-act="pd-mempr-picknone">清空勾选</button>
+          </div>
+          <div class="cs-list" style="max-height:210px;overflow-y:auto;margin-top:8px">${snap.entries.map(item => {
+            const checked = pickedSet.has(item.id);
+            return `<div class="cs-item" style="padding:7px 10px;background:var(--cs-panel);${checked ? "border-color:var(--cs-accent)" : ""}">
+              <div class="cs-row" style="flex-wrap:wrap;gap:6px">
+                <label class="cs-switch" style="margin:0;flex:1;min-width:160px">
+                  <input type="checkbox" class="pd-mempr-chk" data-id="${esc(item.id)}" ${checked ? "checked" : ""}>
+                  <span><b>${esc(item.title)}</b> ${item.isMemLike ? `<span class="cs-pill" style="margin-left:4px">推荐</span>` : ""}</span>
+                </label>
+                <span class="cs-muted">${item.isEnabled ? "预设已开" : "预设未开"} · ${esc(item.role)} · ${item.content.length}字</span>
+              </div>
+            </div>`;
+          }).join("")}</div>`
+        : `<div class="cs-empty" style="padding:12px">当前预设未读取到自定义条目，可点「刷新预设」重试。</div>`)
+      : "";
+
+    return `<div class="cs-card" data-guide="story-preset-mount" style="margin-bottom:12px">
+      <div class="pd-mod-head">
+        <div style="min-width:0;flex:1">
+          <h3 style="margin:0">酒馆预设挂载</h3>
+          <div class="cs-muted" style="margin-top:2px">归纳记忆时带上酒馆预设里的特定条目，或把记忆槽位直接挂进当前酒馆预设里</div>
+        </div>
+        <label class="pd-pill-sw" title="开启记忆总结挂载酒馆预设"><input id="pd-mempr-on" type="checkbox" ${s.memPresetMountOn ? "checked" : ""}><i></i></label>
+      </div>
+      ${s.memPresetMountOn ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--cs-border)">
+        <div class="cs-row" style="gap:8px;flex-wrap:wrap">
+          <select id="pd-mempr-name" style="flex:1;min-width:200px;margin:0">${options(presetOpts, s.memPresetName || "__active__")}</select>
+          ${btn("pd-mempr-refresh", "刷新预设", "line")}
+        </div>
+        <div class="cs-grid" style="margin-top:8px">
+          <div>
+            <label style="margin-top:0">条目挂载范围（已选 ${activeCnt} 项）</label>
+            <select id="pd-mempr-mode">${options([
+              ["selected", "仅挂载下方勾选的预设条目"],
+              ["all_enabled", "自动挂载该预设全部已启用条目"]
+            ], s.memPresetEntryMode || "selected")}</select>
+          </div>
+          <div>
+            <label style="margin-top:0">挂载位置</label>
+            <select id="pd-mempr-pos">${options([
+              ["before", "放在记忆规则前面"],
+              ["after", "放在记忆规则后面"]
+            ], s.memPresetPosition || "before")}</select>
+          </div>
+        </div>
+        ${simple ? "" : `<div style="margin-top:6px">${check("pd-mempr-params", !!s.memPresetUseParams, "同时使用该酒馆预设的温度与最大回复字数设置")}</div>`}
+        ${entriesListHtml}
+      </div>` : ""}
+      <div style="margin-top:10px;padding-top:9px;border-top:1px dashed var(--cs-border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="cs-muted">酒馆预设记忆槽：${slotMounted ? "<b>已挂载到当前预设</b>" : "未写入当前酒馆预设"}</span>
+        ${slotMounted
+          ? btn("pd-mempr-unmount-slot", "从预设移除记忆槽", "line")
+          : btn("pd-mempr-mount-slot", "挂载记忆槽至当前预设", "soft")}
+      </div>
+    </div>`;
+  }
+
+  // -------- 3. 双板块主记忆架构 + 向量记忆同页协同 --------
+  function switchMainMemorySection(nextScheme) {
+    const sc = nextScheme === "lorebook" ? "lorebook" : "ledger";
+    const s = data.settings;
+    s.memoryScheme = sc;
+    (s.flags ||= {});
+    if (sc === "ledger") {
+      s.memPreInjectLedger = true;
+      s.loreAutoPushOn = false;
+      s.loreIncludeLedger = false;
+      tryCall(() => inject("pd-omni-ledger", buildPresenceAwareLedgerPrompt()), null);
+    } else {
+      s.flags.lorePush = true;
+      s.memPreInjectLedger = false;
+      s.loreIncludeLedger = false;
+      tryCall(() => inject("pd-omni-ledger", ""), null);
+    }
+    saveData();
+  }
+
+  function renderTwoSectionMemorySwitcher() {
+    const cur = getMainMemScheme();
+    const vecOn = F("vecMem");
+    const st = chatState();
+    const ledgerBadge = cur === "ledger" ? (vecOn ? "四维 + 向量 生效中" : "四维生效中") : "";
+    const loreBadge = cur === "lorebook" ? (vecOn ? "摘要 + 向量 生效中" : "摘要生效中") : "";
+    return `<div class="cs-card" style="margin-bottom:12px">
+      <div class="cs-row" style="flex-wrap:wrap;margin-bottom:8px">
+        <div>
+          <h3 style="margin:0">主记忆模式（二选一 · 均可搭配下方向量记忆）</h3>
+          <div class="cs-muted" style="margin-top:2px">点选一种主记忆，另一种会自动收起防打架；打开下方「向量记忆」就能组成「${cur === "ledger" ? "四维 + 向量" : "摘要 + 向量"}」</div>
+        </div>
+        ${(cur === "ledger" && st.lastLoreBook) ? btn("pd-lore-purge", "清理世界书旧纪要", "line") : ""}
+      </div>
+      <div class="pd-scheme-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <button type="button" class="pd-scheme-card ${cur === "ledger" ? "is-on" : ""}" data-act="pd-mem-scheme" data-id="ledger">
+          <div class="cs-row" style="justify-content:center;gap:6px">
+            <strong>四维叙事账本</strong>
+            ${ledgerBadge ? `<span class="cs-pill">${esc(ledgerBadge)}</span>` : ""}
+          </div>
+        </button>
+        <button type="button" class="pd-scheme-card ${cur === "lorebook" ? "is-on" : ""}" data-act="pd-mem-scheme" data-id="lorebook">
+          <div class="cs-row" style="justify-content:center;gap:6px">
+            <strong>摘要导入世界书</strong>
+            ${loreBadge ? `<span class="cs-pill">${esc(loreBadge)}</span>` : ""}
+          </div>
+        </button>
+      </div>
+      <div class="cs-muted" style="margin-top:8px;line-height:1.5">
+        ${cur === "ledger"
+          ? "当前模式：跟着正文一起自动记下故事时间、大事件总纲、人物身上的物品伤势和在场关系，删楼也会跟着退回。"
+          : "当前模式：自动把每楼自带的小总结存起来，攒够了让 AI 合并成精炼大事记，同步写进酒馆世界书里。"}
+      </div>
+    </div>`;
+  }
+
+  function renderSummaryPoolForSection(isLorebookSection, simple = false) {
+    const st = chatState(), s = data.settings;
+    const rawList = st.floorSummaries || [];
+    const pendRawCnt = rawList.filter(e => !e.consolidated).length;
+    const sumCnt = (st.memory || []).filter(e => e.type !== "桥段").length;
+    const types = getMemTypes();
+    const hasCustomProsePrompt = !!String(s.memPrompt || "").trim();
+    const hasCustomConsolidatePrompt = !!String(s.memConsolidatePrompt || "").trim();
+    const cPresets = data.memConsolidatePresets || [];
+
+    const availWorlds = currentWorlds();
+    const wbOpts = [["", "自动（当前聊天世界书 > 角色主世界书）"], ...availWorlds.map(w => [w, `指定世界书：${w}`])];
+
+    const loreStepHtml = isLorebookSection ? `<div class="cs-item" data-mod="lorePush" style="margin-top:10px;background:var(--cs-bg)">
+      <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
+        <strong>03 · 写入酒馆世界书</strong>
+        <span class="cs-muted">${st.lastLorePushAt ? `上次同步：${new Date(st.lastLorePushAt).toLocaleTimeString()}${st.lastLoreBook ? ` · ${esc(st.lastLoreBook)}` : ""}` : `可写入 ${sumCnt} 条阶段纪要`}</span>
+      </div>
+      ${check("cs-lore-autopush", !!s.loreAutoPushOn, "每次 AI 归纳完摘要后自动写进世界书")}
+      ${acts(
+        btn("pd-lore-sum-push", "归纳并同步世界书") +
+        btn("pd-lore-mem", "同步至世界书", "soft")
+      )}
+      <details class="pd-mini-drawer" style="margin-top:8px;background:var(--cs-panel)">
+        <summary style="cursor:pointer;font-size:11px;color:var(--cs-muted)">目标世界书与插入位置设置（当前：${esc(s.loreTargetBook || "自动匹配")} · ${s.loreStrategy === "selective" ? "关键词触发" : "常驻生效"}）</summary>
+        <div class="cs-grid" style="margin-top:6px">
+          <div><label style="margin-top:2px">目标世界书</label><select id="pd-lore-book">${options(wbOpts, availWorlds.includes(s.loreTargetBook) ? s.loreTargetBook : "")}</select></div>
+          <div><label style="margin-top:2px">世界书条目名称</label><input id="pd-lore-entry" type="text" value="${esc(s.loreEntryName || "[PlotDetector] 阶段剧情纪要")}"></div>
+        </div>
+        <div class="cs-grid">
+          <div><label>生效方式</label><select id="pd-lore-strat">${options([["constant","一直生效"],["selective","提到关键词时生效"]], s.loreStrategy || "constant")}</select></div>
+          <div><label>插入位置</label><select id="pd-lore-pos">${options([["before_character_definition","角色人设之前"],["after_character_definition","角色人设之后"],["at_depth","聊天记录指定楼层深度"]], s.lorePosType || "before_character_definition")}</select></div>
+        </div>
+        <div class="cs-grid">
+          <div><label>插入深度（数字越小越靠后）</label><input id="pd-lore-depth" type="number" min="0" max="999" value="${clamp(s.loreDepth, 0, 999, 4)}"></div>
+          <div><label>单条最大字数上限</label><input id="pd-lore-maxchars" type="number" min="2000" max="500000" value="${clamp(s.loreMaxChars, 2000, 500000, 50000)}"></div>
+        </div>
+        ${acts(btn("pd-lore-cfg-save", "保存世界书设置", "soft"))}
+      </details>
+    </div>` : "";
+
+    const cfgDetailsHtml = simple ? `<div style="padding:8px 11px;margin-bottom:10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border)">
+        ${check("cs-mem-autoext", s.memAutoExtractOn !== false, "收到新回复后自动拾取楼层里的摘要")}
+      </div>` : `<details id="cs-mem-details" data-guide="story-mem-cfg" class="cs-item" style="margin:8px 0 10px" ${memCfgOpen ? "open" : ""}>
+        <summary style="cursor:pointer;font-size:12px"><b>摘要标签、自动归纳条数与总结提示词设置</b>（标签：${esc(s.memExtractTags || "summary, 摘要")}）</summary>
+        <label>识别楼层摘要的标签名（多个用逗号隔开）</label>
+        <input id="cs-mem-tags" type="text" value="${esc(s.memExtractTags || "summary, 摘要")}" placeholder="summary, 摘要, 总结">
+        <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border)">
+          ${check("cs-mem-autoext", s.memAutoExtractOn !== false, "每收到新回复自动拾取该楼层摘要并存进原摘要池")}
+          <div class="cs-row" style="margin:6px 0"><span class="cs-muted">攒够多少条未归纳摘要时自动让 AI 合并（2 ~ 300）</span><input id="cs-mem-cevery" type="number" min="2" max="300" value="${clamp(s.memConsolidateEvery, 2, 300, 20)}" style="width:94px;flex:none;text-align:center"></div>
+          ${isLorebookSection ? check("cs-lore-autopush", !!s.loreAutoPushOn, "每次 AI 合并完摘要后自动同步到世界书") : ""}
+        </div>
+        <label>记忆分类标签（多个用逗号隔开）</label>
+        <input id="cs-mem-types" type="text" value="${esc(types.join(", "))}">
+        <label>直接从正文总结时的提示词（留空用内置默认规则）</label>
+        <textarea id="cs-mem-prompt" style="min-height:84px" placeholder="留空使用默认总结规则…">${esc(s.memPrompt || "")}</textarea>
+        ${acts(
+          btn("pick", "导入提示词", "line", "cs-mem-prompt-file") +
+          btn("mem-prompt-fill", "填入默认模板", "line") +
+          (hasCustomProsePrompt ? btn("mem-prompt-reset", "恢复默认", "danger") : "")
+        )}${file("cs-mem-prompt-file", ".docx,.txt,.md,.json")}
+        <label>自动总结方式</label>
+        <select id="cs-mem-mode">${options([
+          ["tag_first", "优先拾取楼层自带摘要做合并，没带摘要的楼层再读正文总结"],
+          ["tag_only", "只拾取并合并楼层自带的摘要"],
+          ["ai_only", "全部直接读正文生成阶段总结"]
+        ], s.memAutoMode || "tag_first")}</select>
+        ${acts(btn("mem-cfg-save", "保存标签与汇总设置", "soft"))}
+      </details>`;
+
+    const cPresetChips = cPresets.length ? `<div class="pd-chip-bar" style="margin:6px 0">
+      <span class="cs-muted">归纳模板：</span>
+      ${cPresets.map(c => `<span class="pd-chip" style="padding:2px 6px 2px 10px"><button type="button" data-act="pd-cprompt-loadchip" data-id="${esc(c.id)}" style="background:transparent;color:inherit;padding:2px 0">${esc(c.name)}</button><button type="button" data-act="pd-cprompt-delchip" data-id="${esc(c.id)}" style="background:transparent;color:inherit;opacity:.65;padding:2px 4px">×</button></span>`).join("")}
+    </div>` : "";
+
+    const consolidatePromptDrawer = simple ? "" : `<details id="pd-consolidate-prompt-det" class="pd-mini-drawer" style="margin-top:10px;background:var(--cs-panel)" ${memConsolidatePromptOpen ? "open" : ""}>
+      <summary style="cursor:pointer;font-size:11.5px;color:var(--cs-text);font-weight:600">自定义「AI 归纳摘要」提示词（${hasCustomConsolidatePrompt ? "使用自定义" : "使用默认规则"}）</summary>
+      ${cPresetChips}
+      <textarea id="pd-consolidate-prompt" style="min-height:105px;margin-top:6px" placeholder="编写或导入合并多层摘要的提示词（留空使用默认规则）…">${esc(s.memConsolidatePrompt || "")}</textarea>
+      <div class="cs-grid" style="margin-top:6px;align-items:center">
+        <div><label style="margin:0 0 4px">单次最多合并条数（5 ~ 500）</label><input id="pd-consolidate-batch" type="number" min="5" max="500" value="${clamp(s.memConsolidateBatchSize, 5, 500, 80)}"></div>
+        <div style="padding-top:14px">${check("pd-consolidate-strict", s.memConsolidateStrictFmt !== false, "保持按行加上 [分类] 标签")}</div>
+      </div>
+      ${acts(
+        btn("pd-cprompt-save", "保存归纳提示词") +
+        btn("pick", "导入提示词", "soft", "pd-consolidate-prompt-file") +
+        btn("pd-cprompt-savechip", "存为模板按钮", "line") +
+        btn("pd-cprompt-fill", "填入默认模板", "line") +
+        btn("pd-cprompt-exp", "导出", "line") +
+        (hasCustomConsolidatePrompt ? btn("pd-cprompt-reset", "恢复默认", "danger") : "")
+      )}${file("pd-consolidate-prompt-file", ".docx,.txt,.md,.json")}
+    </details>`;
+
+    const cardTitle = isLorebookSection
+      ? "摘要导入世界书 · 拾取摘要、合并纪要与同步"
+      : "阶段纪要底稿池（供四维账本归卷与向量搜索使用）";
+
+    return card(cardTitle, `
+      ${cfgDetailsHtml}
+      <div class="cs-item" data-guide="story-raw-pool" style="margin-bottom:10px;background:var(--cs-bg)">
+        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
+          <strong>01 · 楼层原摘要池（新楼自动拾取）</strong>
+          <span class="cs-pill">共 ${rawList.length} 条 · 待合并 ${pendRawCnt} 条</span>
+        </div>
+        <textarea id="cs-floor-summaries" style="min-height:125px" placeholder="每次收到新回复后，楼层里的摘要会自动存进这里…">${esc(floorSummariesText(rawList))}</textarea>
+        ${acts(
+          btn("mem-consolidate", "AI 归纳摘要") +
+          btn("mem-extract-tag", "重扫历史摘要", "soft") +
+          btn("mem-raw-save", "保存修改", "line") +
+          (!simple && rawList.length ? btn("mem-raw-clear", "清空原摘要池", "danger") : "")
+        )}
+        ${consolidatePromptDrawer}
+      </div>
+      <div class="cs-item" data-guide="story-mem-box" style="background:var(--cs-bg)">
+        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
+          <strong>02 · 阶段归纳纪要</strong>
+          <span class="cs-pill">已归纳 ${st.memory.length} 条 · 记录至 ${st.lastMem < 0 ? "未开始" : "#" + st.lastMem + " 楼"}</span>
+        </div>
+        <textarea id="cs-memory" style="min-height:145px" placeholder="合并去重后的精炼剧情大事记会显示在这里…">${esc(memoryText(st.memory))}</textarea>
+        ${acts(
+          btn("mem-update", "从正文总结", "soft") +
+          btn("mem-save", "保存修改", "line") +
+          (!simple && st.memory.length ? btn("mem-clear", "清空阶段纪要", "danger") : "")
+        )}
+      </div>
+      ${loreStepHtml}
+    `);
+  }
+
+  // -------- 4. 「伏笔与暗线」：自定义埋暗线（按楼层或剧情发展天数自动展开） --------
+  function ensureHiddenLines(st = chatState()) {
+    if (!Array.isArray(st.hiddenLines)) st.hiddenLines = [];
+    st.hiddenLines.forEach(hl => {
+      if (!hl.id) hl.id = "hl_" + uid();
+      if (!["floors", "days", "either"].includes(hl.mode)) hl.mode = "floors";
+      if (!["buried", "armed", "unfolded", "paused"].includes(hl.status)) hl.status = "buried";
+      hl.plantFloor = Number.isFinite(Number(hl.plantFloor)) ? Math.max(0, Math.round(Number(hl.plantFloor))) : 0;
+      hl.targetFloors = clamp(hl.targetFloors, 1, 9999, 10);
+      hl.targetDays = Math.max(0.5, Math.min(9999, Number(hl.targetDays) > 0 ? Number(hl.targetDays) : 3));
+      hl.elapsedDays = Math.max(0, Number.isFinite(Number(hl.elapsedDays)) ? Number(Number(hl.elapsedDays).toFixed(2)) : 0);
+      hl.subtleHint = !!hl.subtleHint;
+    });
+    return st.hiddenLines;
+  }
+
+  function parseCnOrArabInt(str) {
+    const s = String(str || "").trim();
+    if (!s) return NaN;
+    if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+    if (s === "半") return 0.5;
+    if (s === "两" || s === "二") return 2;
+    const map = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    let total = 0, section = 0, num = 0;
+    for (const ch of s) {
+      if (ch in map) {
+        num = map[ch];
+      } else if (ch === "十") {
+        section += (num || 1) * 10;
+        num = 0;
+      } else if (ch === "百") {
+        section += (num || 1) * 100;
+        num = 0;
+      } else {
+        return NaN;
+      }
+    }
+    total = section + num;
+    return total > 0 ? total : (s === "零" ? 0 : NaN);
+  }
+
+  function extractAbsoluteDayIndexFromClock(clockStr) {
+    const s = String(clockStr || "").trim();
+    if (!s) return null;
+    const mRel = s.match(/第\s*([零一二两三四五六七八九十百\d]+)\s*[日天]/);
+    if (mRel) {
+      const n = parseCnOrArabInt(mRel[1]);
+      if (Number.isFinite(n) && n >= 0) return { kind: "rel", day: n };
+    }
+    const mCal = s.match(/([零一二两三四五六七八九十\d]{1,3})\s*月\s*([零一二两三四五六七八九十\d]{1,3})\s*[日号]/);
+    if (mCal) {
+      const mo = parseCnOrArabInt(mCal[1]);
+      const da = parseCnOrArabInt(mCal[2]);
+      if (Number.isFinite(mo) && Number.isFinite(da) && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+        const monthStarts = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        return { kind: "cal", day: monthStarts[mo] + da };
+      }
+    }
+    return null;
+  }
+
+  function estimateStoryDayDelta(prevClock, nextClock, rawProse) {
+    const p1 = extractAbsoluteDayIndexFromClock(prevClock);
+    const p2 = extractAbsoluteDayIndexFromClock(nextClock);
+    if (p1 && p2 && p1.kind === p2.kind) {
+      let diff = p2.day - p1.day;
+      if (p1.kind === "cal" && diff < 0 && diff > -360) diff += 365;
+      if (diff > 0 && diff <= 365) return diff;
+    }
+    const clean = prose(String(rawProse || "")).slice(0, 1400);
+    if (!clean) return 0;
+    if (/(?:次日|翌日|第二天|转天|隔日|第二日|一觉睡到天亮|天亮后|次日清晨|翌日清晨)/.test(clean)) return 1;
+    if (/(?:半个月后|半月后|半月过去)/.test(clean)) return 15;
+    if (/(?:一个月后|一月后|满月后)/.test(clean)) return 30;
+    if (/(?:一周后|七日后|七天后|一个星期后)/.test(clean)) return 7;
+    const mPass = clean.match(/(?:过了|一晃|转眼|时隔|足足)?([一二两三四五六七八九十\d]{1,3})\s*(?:日|天|昼夜)(?:之后|以后|后|过去)/);
+    if (mPass) {
+      const n = parseCnOrArabInt(mPass[1]);
+      if (Number.isFinite(n) && n >= 1 && n <= 365) return n;
+    }
+    return 0;
+  }
+
+  function isHiddenLineDueNow(hl, upcomingFloor) {
+    if (!hl || !String(hl.text || "").trim()) return false;
+    if (hl.status === "armed") return true;
+    if (hl.status !== "buried") return false;
+    const passedFloors = Math.max(0, upcomingFloor - (hl.plantFloor || 0));
+    const floorHit = passedFloors >= clamp(hl.targetFloors, 1, 9999, 10);
+    const dayHit = (Number(hl.elapsedDays) || 0) >= (Number(hl.targetDays) || 1);
+    if (hl.mode === "floors") return floorHit;
+    if (hl.mode === "days") return dayHit;
+    return floorHit || dayHit;
+  }
+
+  function buildHiddenLinesPreGenPrompt(upcomingFloor) {
+    if (!F("fore")) return "";
+    const st = chatState();
+    const lines = ensureHiddenLines(st);
+    if (!lines.length) return "";
+    const dueList = [];
+    const hintList = [];
+    for (const hl of lines) {
+      if (!String(hl.text || "").trim() || hl.status === "paused" || hl.status === "unfolded") continue;
+      if (isHiddenLineDueNow(hl, upcomingFloor)) {
+        hl._firingFloor = upcomingFloor;
+        dueList.push(hl);
+      } else {
+        delete hl._firingFloor;
+        if (hl.subtleHint && hl.status === "buried") hintList.push(hl);
+      }
+    }
+    const blocks = [];
+    if (dueList.length) {
+      blocks.push(
+        `[剧情暗线到期自动展开指令——必须在本轮小说正文中自然引出并落地，严禁在正文中出现“暗线/指令/到期”等字眼]\n` +
+        dueList.map((hl, i) =>
+          `${i + 1}. 必须在本轮展开的暗线：${hl.text.trim()}${hl.guide ? `\n   展开切入要求：${hl.guide.trim()}` : "\n   展开切入要求：顺着眼前场景、人物行动或突发细节自然引出，保证因果顺畅、不跳戏。"}`
+        ).join("\n")
+      );
+    }
+    if (hintList.length) {
+      blocks.push(
+        `[潜伏暗线草蛇灰线微铺垫——仅可留极轻微的不泄底征兆，严禁提前揭晓真相]\n` +
+        hintList.map(hl => `• 潜伏暗线（尚未到揭晓时机，切勿点破谜底）：${hl.text.trim()}`).join("\n")
+      );
+    }
+    return blocks.join("\n\n");
+  }
+
+  const _syncForeOrig = syncForeFromDom;
+  syncForeFromDom = function () {
+    _syncForeOrig();
+    if (!modalNode || !q('[data-guide="story-fore-panel"]')) return;
+    const hLines = ensureHiddenLines();
+    modalNode.querySelectorAll(".pd-hl-card-row").forEach(row => {
+      const target = hLines.find(x => x.id === row.dataset.hlid);
+      if (!target) return;
+      const tx = row.querySelector(".pd-hl-tx");
+      const gd = row.querySelector(".pd-hl-gd");
+      const md = row.querySelector(".pd-hl-mode");
+      const tf = row.querySelector(".pd-hl-tfl");
+      const td = row.querySelector(".pd-hl-tdy");
+      const ed = row.querySelector(".pd-hl-edy");
+      const sh = row.querySelector(".pd-hl-hint");
+      if (tx) target.text = tx.value.trim();
+      if (gd) target.guide = gd.value.trim();
+      if (md && ["floors", "days", "either"].includes(md.value)) target.mode = md.value;
+      if (tf) target.targetFloors = clamp(tf.value, 1, 9999, target.targetFloors || 10);
+      if (td) {
+        const v = Number(td.value);
+        if (Number.isFinite(v) && v > 0) target.targetDays = Math.min(9999, Number(v.toFixed(2)));
+      }
+      if (ed) {
+        const ev = Number(ed.value);
+        if (Number.isFinite(ev) && ev >= 0) target.elapsedDays = Math.min(9999, Number(ev.toFixed(2)));
+      }
+      if (sh) target.subtleHint = sh.checked;
+    });
+  };
+
+  function renderHiddenLinesSection() {
+    const st = chatState();
+    const hLines = ensureHiddenLines(st);
+    const curFloor = Math.max(0, tryCall(() => getLastMessageId(), Math.max(0, lastAssistantId())));
+    const nextFloor = curFloor + 1;
+    const buriedCnt = hLines.filter(x => x.status === "buried" || x.status === "armed").length;
+
+    const cardsHtml = hLines.length ? `<div class="cs-list" style="margin-top:8px">${hLines.map(hl => {
+      const passedFl = Math.max(0, curFloor - (hl.plantFloor || 0));
+      const unlockFl = (hl.plantFloor || 0) + clamp(hl.targetFloors, 1, 9999, 10);
+      const dueNext = isHiddenLineDueNow(hl, nextFloor);
+      const isUnfolded = hl.status === "unfolded";
+      const isPaused = hl.status === "paused";
+      const stCls = isUnfolded ? "pd-status-done" : (dueNext || hl.status === "armed") ? "pd-status-urgent" : "pd-status-open";
+      const stLabel = isUnfolded
+        ? `已在 #${hl.unfoldedFloor ?? curFloor} 楼展开`
+        : isPaused
+          ? "已暂停"
+          : (hl.status === "armed" || dueNext)
+            ? "下轮自动展开"
+            : "潜伏倒计时";
+
+      const showFloors = hl.mode === "floors" || hl.mode === "either";
+      const showDays = hl.mode === "days" || hl.mode === "either";
+
+      return `<div class="pd-ledger-card pd-hl-card-row ${isUnfolded ? "done" : dueNext ? "urgent" : ""}" data-hlid="${esc(hl.id)}">
+        <div class="cs-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="pd-status-btn ${stCls}" data-act="pd-hl-toggle" data-id="${esc(hl.id)}" title="点击暂停或恢复倒计时">${esc(stLabel)}</button>
+            <span class="cs-muted">埋于 #${hl.plantFloor ?? 0} 楼${hl.plantClock ? `（${esc(hl.plantClock)}）` : ""}</span>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${!isUnfolded
+              ? `<button type="button" class="cs-btn ${hl.status === "armed" ? "" : "soft"}" style="padding:4px 9px;font-size:11px" data-act="pd-hl-arm" data-id="${esc(hl.id)}">${hl.status === "armed" ? "取消立即展开" : "下轮立即展开"}</button>`
+              : `<button type="button" class="cs-btn soft" style="padding:4px 9px;font-size:11px" data-act="pd-hl-replant" data-id="${esc(hl.id)}">重新埋设</button>`}
+            <button type="button" class="cs-btn danger" style="padding:4px 8px;font-size:11px" data-act="pd-hl-del" data-id="${esc(hl.id)}">×</button>
+          </div>
+        </div>
+
+        <input type="text" class="pd-hl-tx" value="${esc(hl.text || "")}" placeholder="输入自定义暗线剧情（如：旧怀表夹层里的密信被发现 / 药铺掌柜的真实身份暴露）…" style="margin-bottom:5px;font-weight:500">
+        <input type="text" class="pd-hl-gd" value="${esc(hl.guide || "")}" placeholder="展开方式提示（选填，如：借一次整理物品或夜谈顺势引出，避免生硬转折）…" style="font-size:11.2px;padding:6px 10px;background:var(--cs-panel);margin-bottom:7px">
+
+        <div class="cs-row" style="flex-wrap:wrap;gap:8px;padding:7px 9px;border-radius:9px;background:var(--cs-panel);border:1px solid var(--cs-border)">
+          <select class="pd-hl-mode" data-id="${esc(hl.id)}" style="width:auto;min-width:175px;margin:0;padding:4px 22px 4px 8px;font-size:11.5px">
+            ${options([
+              ["floors", "经过多少楼层自动展开"],
+              ["days", "剧情发展多少天自动展开"],
+              ["either", "楼层或剧情天数先到即展开"]
+            ], hl.mode)}
+          </select>
+
+          ${showFloors ? `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px">
+            <span class="cs-muted">过</span>
+            <input type="number" class="pd-hl-tfl" min="1" max="9999" value="${hl.targetFloors}" style="width:62px;padding:3px 6px;text-align:center">
+            <span class="cs-muted">楼展开（已过 <b>${passedFl}</b>/${hl.targetFloors} 楼 · 预计 #${unlockFl} 楼）</span>
+          </div>` : ""}
+
+          ${showDays ? `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;flex-wrap:wrap">
+            <span class="cs-muted">发展</span>
+            <input type="number" class="pd-hl-tdy" min="0.5" max="9999" step="0.5" value="${hl.targetDays}" style="width:60px;padding:3px 6px;text-align:center">
+            <span class="cs-muted">天展开 ｜ 已过</span>
+            <button type="button" class="cs-btn line" style="padding:1px 6px;min-height:24px;font-size:11px" data-act="pd-hl-daystep" data-id="${esc(hl.id)}:-1">-</button>
+            <input type="number" class="pd-hl-edy" min="0" max="9999" step="0.5" value="${hl.elapsedDays}" style="width:58px;padding:3px 5px;text-align:center">
+            <button type="button" class="cs-btn line" style="padding:1px 6px;min-height:24px;font-size:11px" data-act="pd-hl-daystep" data-id="${esc(hl.id)}:1">+</button>
+            <span class="cs-muted">天</span>
+          </div>` : ""}
+        </div>
+
+        ${!isUnfolded ? `<div style="margin-top:6px">
+          <label class="cs-switch" style="margin:0;font-size:11.2px;color:var(--cs-muted)">
+            <input type="checkbox" class="pd-hl-hint" ${hl.subtleHint ? "checked" : ""}>
+            潜伏期允许在正文中留极轻微的征兆铺垫（不提前揭底）
+          </label>
+        </div>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<div class="cs-empty" style="padding:12px 10px">还没有埋下自定义暗线。点上方「+ 埋设新暗线」写下你想埋的伏笔，设好过几楼或过几天，到点就会在正文里自动展开。</div>`;
+
+    return `<div class="cs-item" data-guide="story-hidden-lines" style="margin-bottom:12px;background:var(--cs-panel);border-color:color-mix(in srgb,var(--cs-accent) 42%,var(--cs-border))">
+      <div class="cs-row" style="flex-wrap:wrap;gap:8px">
+        <div>
+          <strong style="font-size:13px">剧情埋暗线（到期自动在正文展开）</strong>
+          <div class="cs-muted" style="margin-top:2px">自定义暗线内容，任选经过多少楼层或故事发展多少天自动展开${st.storyClock ? ` · 当前故事时间：<b>${esc(st.storyClock)}</b>` : ""}</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${btn("pd-hl-add", "+ 埋设新暗线")}
+          ${hLines.length ? btn("pd-fore-save", "保存暗线", "soft") : ""}
+        </div>
+      </div>
+      ${buriedCnt ? `<div class="cs-muted" style="margin-top:5px">当前共有 <b>${buriedCnt}</b> 条暗线正在潜伏倒计时</div>` : ""}
+      ${cardsHtml}
+    </div>`;
+  }
+
+  renderForeWorkbench = function () {
+    const baseHtml = _renderFore0()
+      .replace(/<button[^>]*data-act="pd-fore-scan"[^>]*>[\s\S]*?<\/button>/gi, "")
+      .replace(/结构化追踪暗线与信物的埋设楼层及回收周期[^<]*/, "正文里新出现的悬念和已解开的线索会跟着每轮回复自动更新记录；超过 20 楼还没解开的线索会自动标黄提醒，也可点「下轮催收」。");
+    return baseHtml.replace(
+      '<div data-guide="story-fore-panel">',
+      `<div data-guide="story-fore-panel">${renderHiddenLinesSection()}<div style="font-size:12.5px;font-weight:600;margin:4px 0 6px;color:var(--cs-text)">正文自动追踪伏笔清单</div>`
+    );
+  };
+
+  const _renderKnow205 = _renderKnow0;
+  renderKnowWorkbench = function () {
+    return _renderKnow205()
+      .replace(/<button[^>]*data-act="pd-fore-scan"[^>]*>[\s\S]*?<\/button>/gi, "")
+      .replace(/<button[^>]*data-act="pd-know-scan"[^>]*>[\s\S]*?<\/button>/gi, "")
+      .replace(/暂无情报隔离条目，可点上方 AI 扫描梳理或手动新增秘密。/g, "暂无秘密记录，生成正文时会自动识别记录，也可手动添加。")
+      .replace(/用「知情绿栏 vs 蒙在鼓里红栏」锁定每桩秘密的认知边界[^<]*/, "跟着每轮正文自动记录每件事“谁已经知道（绿框）”、“谁还蒙在鼓里（红框）”，防止不知情的角色突然未卜先知说漏嘴。");
+  };
+
+  // -------- 5. 伏笔、暗线与四维账本同次元数据联动及水位线回滚 --------
+  function ensureSwipeStatesMap(st = chatState()) {
+    if (!st.storySwipeStates || typeof st.storySwipeStates !== "object" || Array.isArray(st.storySwipeStates)) {
+      st.storySwipeStates = {};
+    }
+    return st.storySwipeStates;
+  }
+
+  commitLedgerFloorSnapshot = function (floorId, swipeId = 0) {
+    const st = ensureOmniMemoryLedger();
+    ensureHiddenLines(st);
+    st.stateSnapshots = (st.stateSnapshots || []).filter(sn => sn.floor < floorId);
+    const snapPayload = {
+      floor: floorId,
+      swipeId,
+      storyClock: st.storyClock || "",
+      ledger: clone(st.stateLedger || {}),
+      bonds: clone(st.bondGraph || []),
+      foreItems: clone(st.foreItems || []),
+      knowItems: clone(st.knowItems || []),
+      hiddenLines: clone(st.hiddenLines || [])
+    };
+    st.stateSnapshots.push(snapPayload);
+    if (st.stateSnapshots.length > 60) st.stateSnapshots = st.stateSnapshots.slice(-60);
+    const swMap = ensureSwipeStatesMap(st);
+    swMap[`${floorId}:${swipeId ?? 0}`] = clone(snapPayload);
+    const swKeys = Object.keys(swMap);
+    if (swKeys.length > 120) delete swMap[swKeys[0]];
+  };
+
+  rollbackLedgerToFloor = function (maxValidFloor) {
+    const st = ensureOmniMemoryLedger();
+    st.epochSummaries = (st.epochSummaries || []).filter(ep => (ep.endFloor ?? 0) <= maxValidFloor);
+    const validSnaps = (st.stateSnapshots || []).filter(sn => sn.floor <= maxValidFloor);
+    st.stateSnapshots = validSnaps;
+    const swMap = ensureSwipeStatesMap(st);
+    for (const k of Object.keys(swMap)) {
+      const fl = Number(k.split(":")[0]);
+      if (Number.isFinite(fl) && fl > maxValidFloor) delete swMap[k];
+    }
+    if (validSnaps.length) {
+      const last = validSnaps[validSnaps.length - 1];
+      st.stateLedger = clone(last.ledger || {});
+      st.bondGraph = clone(last.bonds || []);
+      st.storyClock = last.storyClock || "";
+      if (Array.isArray(last.foreItems)) {
+        st.foreItems = clone(last.foreItems);
+        st.tools = { ...(st.tools || {}), fore: compileForeTextForProof(st.foreItems) };
+      }
+      if (Array.isArray(last.knowItems)) {
+        st.knowItems = clone(last.knowItems);
+        st.tools = { ...(st.tools || {}), know: compileKnowTextForProof(st.knowItems) };
+      }
+      if (Array.isArray(last.hiddenLines)) {
+        st.hiddenLines = clone(last.hiddenLines);
+      }
+    } else if (maxValidFloor < 0) {
+      st.stateLedger = {};
+      st.bondGraph = [];
+      st.storyClock = "";
+      st.foreItems = [];
+      st.knowItems = [];
+      st.tools = { ...(st.tools || {}), fore: "", know: "" };
+      ensureHiddenLines(st).forEach(hl => {
+        if (hl.status === "unfolded") { hl.status = "buried"; hl.unfoldedFloor = null; hl.unfoldedClock = ""; }
+        hl.elapsedDays = 0;
+        delete hl._firingFloor;
+      });
+    } else {
+      for (const [k, obj] of Object.entries(st.stateLedger || {})) {
+        if ((obj?.floor ?? 0) > maxValidFloor) delete st.stateLedger[k];
+      }
+      st.bondGraph = (st.bondGraph || []).filter(b => (b.floor ?? 0) <= maxValidFloor);
+      if (Array.isArray(st.foreItems)) {
+        st.foreItems = st.foreItems.filter(it => (it.floor ?? 0) <= maxValidFloor);
+        st.tools = { ...(st.tools || {}), fore: compileForeTextForProof(st.foreItems) };
+      }
+      ensureHiddenLines(st).forEach(hl => {
+        delete hl._firingFloor;
+        if (hl.status === "unfolded" && (hl.unfoldedFloor ?? Infinity) > maxValidFloor) {
+          hl.status = "buried";
+          hl.unfoldedFloor = null;
+          hl.unfoldedClock = "";
+        }
+      });
+    }
+  };
+
+  buildStoryLedgerGenerationDirective = function () {
+    data.settings.autoStoryScan = true;
+    const st = ensureOmniMemoryLedger();
+    const isLedgerMode = getMainMemScheme() === "ledger";
+    const existingFore = Array.isArray(st.foreItems) && st.foreItems.length
+      ? st.foreItems.map(it => `${it.floor ?? 0}|${it.status === "done" ? "已回收" : it.status === "urgent" ? "重点待回收" : "未回收"}|${it.text}|${it.note || ""}`).join("\n")
+      : String(st.tools?.fore || "");
+    const existingKnow = Array.isArray(st.knowItems) && st.knowItems.length
+      ? st.knowItems.map(it => `${it.secret} | ${it.known || "未注明"} | ${it.unknown || "其余未在场角色"}`).join("\n")
+      : String(st.tools?.know || "");
+    const fore = existingFore.slice(-5200), know = existingKnow.slice(-5200);
+    const lastId = tryCall(() => lastAssistantId(), -1);
+    const nextFloorHint = Math.max(0, tryCall(() => getLastMessageId(), lastId) + 1);
+    const context = lastId >= 0 ? transcript(messagesBetween(Math.max(0, lastId - 8), lastId)).slice(-10000) : "";
+
+    const jsonSchemaLine = isLedgerMode
+      ? `<!--PD_STORY_STATE:{"clock":"当前剧情时间刻度","dayDelta":0,"state":"主体.属性=最新值(仅填本轮变化项)","bonds":"角色A & 角色B | 关系定位 | 心结张力 | 约定","fore":"按行排列的伏笔台账","know":"按行排列的知情矩阵"}-->`
+      : `<!--PD_STORY_STATE:{"clock":"当前剧情时间刻度","dayDelta":0,"fore":"按行排列的伏笔台账","know":"按行排列的知情矩阵"}-->`;
+
+    let prompt = `【Plot detector：同次生成的剧情连续性元数据】
+你必须在完成正常小说正文后，在正文最末尾额外附加一个 HTML 注释形式的机器元数据块。它不是正文内容，禁止在正文中解释它；格式必须严格如下，且只能出现一次：
+${jsonSchemaLine}
+JSON 必须合法；dayDelta 填本轮正文相比上一轮实际推进的剧情天数（数字：未跨天填 0，次日/隔天填 1，过了三天填 3）；字符串内多条记录用 \\n 换行分隔，引号和反斜杠必须正确转义。若本轮无变化，也要原样保留对应既有账本内容。不得输出 Markdown 代码围栏。
+
+【当前剧情时间基准】${st.storyClock || "待确立"}
+
+【伏笔与暗线既有状态（本轮新回复预计为 #${nextFloorHint} 楼）】
+${fore || "暂无既有记录"}
+
+【知情矩阵既有状态】
+${know || "暂无既有记录"}
+
+【近期剧情上下文（用于连续性对照）】
+${context || "暂无可用上下文"}
+
+【伏笔更新要求（fore 字段每行固定 4 列，用 | 分隔）】
+每行格式：埋设楼层数字|状态(未回收/重点待回收/已回收)|伏笔线索内容|进展或证据备注
+只记录有叙事意义且有证据的伏笔；若旧伏笔或本轮刚展开的暗线在本轮揭晓回收，将其记录或更新状态；普通环境细节不得升格为伏笔。
+
+【知情矩阵更新要求（know 字段每行固定 3 列，用 | 分隔）】
+每行格式：秘密或关键情报命题 | 知情人物(注明获知楼层或来源，合理推测须标明推测) | 不知情人物(蒙在鼓里、严禁未卜先知的角色)
+不得让人物因作者视角、读者视角或仅同场出现而自动获得未公开信息。
+
+【隔离要求】HTML 注释块之外必须保持正常正文，不得把账本、矩阵或分析过程写进故事；此元数据不得改变正文情节、人物行动或用户角色行为。`;
+
+    if (isLedgerMode) {
+      const curStateTxt = Object.entries(st.stateLedger || {}).slice(-22).map(([k, v]) => `${k}=${v.val}`).join("\n") || "暂无";
+      const curBondsTxt = (st.bondGraph || []).slice(-10).map(b => `${b.pair} | ${b.stage} | ${b.knot} | ${b.pact}`).join("\n") || "暂无";
+      prompt += `\n\n【客观状态账本既有值（state 字段每行 主体.属性=最新值，仅输出本轮变化或填“=已移除”的项）】\n${curStateTxt}\n【人物羁绊既有值（bonds 字段仅输出本轮有推进的组合）】\n${curBondsTxt}`;
+    }
+    return prompt;
+  };
+
+  ingestStoryStateFromMainResponse = async function (id, immediate = false) {
+    data.settings.autoStoryScan = true;
+    if (!Number.isInteger(id) || id < 0 || !isScriptAlive()) return;
+    const key = chatKey(), lock = `${key}|${id}`;
+    if (storyStateIngestBusy.has(lock)) return;
+    if (!immediate) await new Promise(resolve => setTimeout(resolve, 180));
+    if (chatKey() !== key || !isScriptAlive()) return;
+    storyStateIngestBusy.add(lock);
+    try {
+      const msg = tryCall(() => getChatMessages(id)[0], null);
+      if (!msg || msg.role !== "assistant") return;
+      const raw = msgText(msg);
+      if (!raw) return;
+      const reComment = /<!--\s*PD_STORY_STATE\s*:\s*([\s\S]*?)\s*-->/i;
+      const reTag = /<pd_story_state>\s*([\s\S]*?)\s*<\/pd_story_state>/i;
+      const hit = raw.match(reComment) || raw.match(reTag);
+      const st = ensureOmniMemoryLedger();
+      const hLines = ensureHiddenLines(st);
+      const swId = msg.swipe_id ?? 0;
+      const prevClock = st.storyClock || "";
+      const cleanedProseOnly = raw.replace(reComment, "").replace(reTag, "");
+
+      let parsedDayDelta = null;
+      if (hit) {
+        const payload = parseLooseJsonFromAI(hit[1], "object");
+        if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+          if (typeof payload.clock === "string" && payload.clock.trim() && !/^(?:未变|未知|无|待确立)$/.test(payload.clock.trim())) {
+            st.storyClock = payload.clock.trim().slice(0, 60);
+          } else {
+            const sniffed = sniffStoryClockFromProse(cleanedProseOnly);
+            if (sniffed) st.storyClock = sniffed;
+          }
+          if (payload.dayDelta != null && Number.isFinite(Number(payload.dayDelta)) && Number(payload.dayDelta) >= 0) {
+            parsedDayDelta = Math.min(365, Number(payload.dayDelta));
+          }
+          if (getMainMemScheme() === "ledger") {
+            if (payload.state) {
+              const sTxt = typeof payload.state === "string" ? payload.state : (Array.isArray(payload.state) ? payload.state.join("\n") : "");
+              applyStateDeltaLines(sTxt, id);
+            }
+            if (payload.bonds) {
+              const bTxt = typeof payload.bonds === "string" ? payload.bonds : (Array.isArray(payload.bonds) ? payload.bonds.join("\n") : "");
+              applyBondLines(bTxt, id);
+            }
+          }
+          const normalizeField = v => {
+            if (typeof v === "string") return v.trim();
+            if (Array.isArray(v)) return v.map(x => typeof x === "string" ? x.trim() : (x && typeof x === "object" ? Object.values(x).map(s => String(s ?? "").trim()).join(" | ") : "")).filter(Boolean).join("\n");
+            if (v && typeof v === "object") return Object.entries(v).map(([k, val]) => `${k} | ${typeof val === "string" ? val : JSON.stringify(val)}`).join("\n");
+            return "";
+          };
+          const foreRaw = normalizeField(payload.fore);
+          const knowRaw = normalizeField(payload.know);
+          st.tools = { ...(st.tools || {}) };
+          if (foreRaw) {
+            const parsedFore = parseForeTextToItems(foreRaw, id);
+            if (parsedFore.length) {
+              st.foreItems = parsedFore;
+              st.tools.fore = compileForeTextForProof(parsedFore);
+            }
+          }
+          if (knowRaw) {
+            const parsedKnow = parseKnowTextToItems(knowRaw);
+            if (parsedKnow.length) {
+              st.knowItems = parsedKnow;
+              st.tools.know = compileKnowTextForProof(parsedKnow);
+            }
+          }
+          st.autoStoryScanAt = new Date().toISOString();
+          st.autoStoryScanFloor = id;
+          st.autoStoryScanSource = "main_api";
+        }
+      } else {
+        const sniffed = sniffStoryClockFromProse(cleanedProseOnly);
+        if (sniffed) st.storyClock = sniffed;
+      }
+
+      // 更新潜伏暗线的剧情天数进度与本轮已展开暗线状态
+      const fallbackDelta = estimateStoryDayDelta(prevClock, st.storyClock || "", cleanedProseOnly);
+      const dayDelta = (parsedDayDelta != null && parsedDayDelta > 0) ? parsedDayDelta : fallbackDelta;
+      const unfoldedNames = [];
+      if (st.lastHiddenLineTickFloor !== id) {
+        st.lastHiddenLineTickFloor = id;
+        for (const hl of hLines) {
+          if (hl._firingFloor != null || hl.status === "armed") {
+            hl.status = "unfolded";
+            hl.unfoldedFloor = id;
+            hl.unfoldedClock = st.storyClock || "";
+            delete hl._firingFloor;
+            if (hl.text) unfoldedNames.push(hl.text.slice(0, 20));
+          } else if (hl.status === "buried" && dayDelta > 0) {
+            hl.elapsedDays = Number(Math.min(9999, (Number(hl.elapsedDays) || 0) + dayDelta).toFixed(2));
+          }
+        }
+      }
+
+      commitLedgerFloorSnapshot(id, swId);
+      saveData();
+
+      if (unfoldedNames.length && typeof pdLog === "function") {
+        pdLog("ok", "暗线展开", `#${id} 楼已自动展开暗线：${unfoldedNames.join("、")}`);
+      }
+
+      const cleaned = cleanedProseOnly.replace(/[ \t]+$/gm, "").trimEnd();
+      if (cleaned !== raw && typeof setChatMessages === "function") {
+        const latest = tryCall(() => getChatMessages(id)[0], null);
+        if (chatKey() === key && latest && msgText(latest) === raw) {
+          await setChatMessages([{ message_id: id, message: cleaned }], { refresh: "affected" });
+        }
+      }
+      if (modalNode && activeTab === "story" && !UI_DOC.activeElement?.matches?.("textarea,input,select")) renderTab();
+    } catch (err) {
+      console.warn("[Plot detector] 同次剧情元数据解析异常", err);
+    } finally {
+      storyStateIngestBusy.delete(lock);
+    }
+  };
+
+  if (tavern_events.GENERATION_ENDED) {
+    eventOn(tavern_events.GENERATION_ENDED, () => {
+      if (!isScriptAlive()) return;
+      const lid = lastAssistantId();
+      if (lid >= 0) ingestStoryStateFromMainResponse(lid, false).catch(() => {});
+    });
+  }
+  if (tavern_events.MESSAGE_SWIPED) {
+    eventOn(tavern_events.MESSAGE_SWIPED, id => {
+      if (!isScriptAlive() || typeof id !== "number" || id < 0) return;
+      const st = ensureOmniMemoryLedger();
+      const m = tryCall(() => getChatMessages(id)[0], null);
+      const swKey = `${id}:${m?.swipe_id ?? 0}`;
+      const snap = st.storySwipeStates?.[swKey];
+      if (snap) {
+        st.storyClock = snap.storyClock || st.storyClock;
+        st.stateLedger = clone(snap.ledger || {});
+        st.bondGraph = clone(snap.bonds || []);
+        if (Array.isArray(snap.foreItems)) {
+          st.foreItems = clone(snap.foreItems);
+          st.tools = { ...(st.tools || {}), fore: compileForeTextForProof(st.foreItems) };
+        }
+        if (Array.isArray(snap.knowItems)) {
+          st.knowItems = clone(snap.knowItems);
+          st.tools = { ...(st.tools || {}), know: compileKnowTextForProof(st.knowItems) };
+        }
+        if (Array.isArray(snap.hiddenLines)) {
+          st.hiddenLines = clone(snap.hiddenLines);
+        }
+        saveData();
+        if (modalNode && activeTab === "story" && !UI_DOC.activeElement?.matches?.("textarea,input,select")) renderTab();
+      }
+    });
+  }
+
+  ACTIONS["pd-fore-scan"] = () => toast("伏笔与暗线已跟随正文生成自动同步，无需另外调用接口", "info");
+  ACTIONS["pd-know-scan"] = () => toast("知情矩阵已跟随正文生成自动同步，无需另外调用接口", "info");
+  ACTIONS["pd-story-auto-toggle"] = () => {
+    data.settings.autoStoryScan = true;
+    saveData();
+    toast("伏笔、暗线与知情矩阵始终跟随正文生成自动更新", "info");
+  };
+
+  const _innerPreGen = onPreGenMasterHook;
+  onPreGenMasterHook = async function (type, params, dryRun) {
+    if (!isScriptAlive()) { cleanupPdInstance(); return; }
+    if (dryRun || type === "quiet" || type === "impersonate" || params?.quiet_prompt || preGenQARunning) return;
+    data.settings.autoStoryScan = true;
+    if (modalNode && activeTab === "story") tryCall(() => syncForeFromDom(), null);
+    const savedVecGen = !!data.settings.vecGenInjectOn;
+    const scheme = getMainMemScheme();
+
+    if (type === "regenerate" || type === "swipe") {
+      const lid = lastAssistantId();
+      if (lid >= 0) {
+        rollbackLedgerToFloor(lid - 1);
+        chatState().lastHiddenLineTickFloor = -1;
+      }
+    }
+
+    await _innerPreGen(type, params, dryRun);
+    data.settings.vecGenInjectOn = savedVecGen;
+
+    if (typeof injectPrompts === "function") {
+      const lastId = tryCall(() => getLastMessageId(), -1);
+      const floorBound = lastId >= 0 ? lastId + 1 : Infinity;
+      if (scheme === "ledger" && data.settings.memoryOn && data.settings.memPreInjectLedger !== false) {
+        inject("pd-omni-ledger", buildPresenceAwareLedgerPrompt(floorBound), false, {
+          position: "in_chat",
+          depth: clamp(data.settings.loreDepth, 0, 999, 4),
+          role: "system"
+        });
+      } else {
+        inject("pd-omni-ledger", "");
+      }
+
+      if (F("vecMem") && savedVecGen) {
+        const recentQ = lastId >= 0
+          ? messagesBetween(Math.max(0, lastId - 2), lastId).map(m => prose(msgText(m))).join("\n").slice(-1200)
+          : "";
+        let vecHits = [];
+        if (recentQ) {
+          let vecTimer = null;
+          try {
+            vecHits = await Promise.race([
+              searchVectorMemoryAsync(recentQ, floorBound),
+              new Promise((_, rej) => { vecTimer = setTimeout(() => rej(new Error("vec timeout")), 8500); })
+            ]);
+          } catch {
+            vecHits = searchVectorMemoryLocal(recentQ, floorBound);
+          } finally {
+            if (vecTimer) clearTimeout(vecTimer);
+          }
+        }
+        inject("pd-vec-mem", vecHits.length ? `[向量记忆召回的相关历史剧情细节]\n${formatVectorRecallBlock(vecHits).slice(0, 2200)}` : "");
+      } else {
+        inject("pd-vec-mem", "");
+      }
+
+      const hlDirective = buildHiddenLinesPreGenPrompt(Number.isFinite(floorBound) ? floorBound : 0);
+      inject("pd-hidden-lines", hlDirective, false, {
+        position: "in_chat",
+        depth: 0,
+        role: "system"
+      });
+      inject("pd-story-state", buildStoryLedgerGenerationDirective());
+    }
+  };
+
+  (() => {
+    try { detachHostPreGenHook?.(); } catch {}
+    const stCtx = getSTContext();
+    const hostES = stCtx?.eventSource;
+    const hostEvt = stCtx?.event_types?.GENERATION_AFTER_COMMANDS || tavern_events?.GENERATION_AFTER_COMMANDS;
+    if (hostES && typeof hostES.on === "function" && hostEvt) {
+      hostES.on(hostEvt, onPreGenMasterHook);
+      detachHostPreGenHook = () => {
+        try {
+          if (typeof hostES.removeListener === "function") hostES.removeListener(hostEvt, onPreGenMasterHook);
+          else if (typeof hostES.off === "function") hostES.off(hostEvt, onPreGenMasterHook);
+        } catch {}
+      };
+    }
+  })();
+
+  // -------- 6. 页面视图组装（概览、开关、剧情记忆与伏笔暗线、设置） --------
+  const _homeView205 = VIEWS.home;
+  VIEWS.home = function (...args) {
+    return replaceLegacyForeTitles(
+      _homeView205.apply(this, args).replace(/<button[^>]*data-act="full-check"[^>]*>[\s\S]*?<\/button>/gi, "")
+    );
+  };
+
+  const _flagsView205 = VIEWS.flags;
+  VIEWS.flags = function (...args) {
+    return replaceLegacyForeTitles(
+      _flagsView205.apply(this, args)
+        .replace(/data-id="settings:vec"/g, 'data-id="story:mem"')
+        .replace(/设置\s*·\s*向量记忆与检索/g, "剧情 · 向量记忆检索")
+    );
+  };
+
+  VIEWS.story = function () {
+    const st = chatState();
+    const scheme = getMainMemScheme();
+    const rawList = st.floorSummaries || [];
+    const pendRawCnt = rawList.filter(e => !e.consolidated).length;
+    const simple = isSimpleUi();
+
+    const vectorCompanionCard = modCard(
+      "vecMem",
+      `向量记忆（搭配${scheme === "ledger" ? "四维叙事账本" : "摘要导入世界书"}一起用）`,
+      `打开后组成「${scheme === "ledger" ? "四维 + 向量" : "摘要 + 向量"}」：写新剧情或审稿时自动翻出和眼下有关的早期细节与同角色旧聊天记忆`,
+      renderVectorMemoryModule,
+      "set-vec-panel"
+    );
+
+    const activeMainSectionHtml = scheme === "lorebook"
+      ? renderSummaryPoolForSection(true, simple)
+      : (renderOmniMemoryLedgerCard(simple).replace(/<label[^>]*>\s*<input id="pd-omni-loreinc"[\s\S]*?<\/label>/gi, "") + renderSummaryPoolForSection(false, simple));
+
+    const memPageHtml = renderTwoSectionMemorySwitcher()
+      + renderMemPresetMountCard(simple)
+      + activeMainSectionHtml
+      + vectorCompanionCard;
+
+    if (simple) return replaceLegacyForeTitles(memPageHtml);
+
+    const subNav = renderSubNavBar("pd-sub-story", storySubTab, [
+      ["mem", `剧情记忆${pendRawCnt ? ` (${pendRawCnt})` : ""}`],
+      ["dir", "骰子与前情"],
+      ["arc", "伏笔与知情"]
+    ]);
+    let outHtml = subNav;
+
+    if (storySubTab === "mem" || storySubTab === "all") {
+      const warnCard = modCard("warn", "写正文前防重复提醒", "每次生成新回复前，悄悄提醒 AI 少用最近刷屏的词句、别重演已经用过的老套桥段", () => {
+        const h = o.recentHotspots(lastAssistantId());
+        const avoidTerms = [...h.words.slice(0, 8), ...h.patterns.slice(0, 3), ...h.openings.slice(0, 3)].map(x => `${x[0]}(×${x[1]})`);
+        const tropes = (st.memory || []).filter(e => e.type === "桥段").slice(-6).map(e => e.text);
+        return `<div class="cs-item" style="background:var(--cs-bg);padding:10px 12px;font-size:11.5px;line-height:1.6">
+          <div><b>下一轮提醒少用的高频词句：</b>${esc(avoidTerms.join("、") || "最近用词很清爽，没有扎堆重复的词")}</div>
+          <div style="margin-top:4px"><b>下一轮提醒别重演的旧桥段：</b>${esc(tropes.join("；") || "暂无旧桥段记录")}</div>
+        </div>`;
+      });
+      outHtml += memPageHtml + warnCard;
+    }
+
+    if (storySubTab === "dir" || storySubTab === "all") {
+      outHtml += modCard("dice", "剧情骰子轮盘", "选个气氛方向摇出几种下一步发展点子，挑中喜欢的装进去引导下一轮剧情", () => renderStoryToolModule("dice"))
+        + modCard("recap", "前情提要导读笺", "把前面发生的事、现在停在哪一幕和还没解开的悬念整理成三段小卡片，隔天回来看一眼就能接上", () => renderStoryToolModule("recap"));
+    }
+
+    if (storySubTab === "arc" || storySubTab === "all") {
+      const syncBanner = `<div class="cs-item" style="margin:8px 0 12px;background:var(--cs-bg)">
+        <div class="cs-row" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <b>跟随正文自动同步中</b>
+            <div class="cs-muted" style="margin-top:3px">伏笔、暗线进度与人物知情范围都会跟着每次生成正文、换回复或删楼自动变化，不用单独点扫描。</div>
+          </div>
+          <span class="cs-pill">${st.autoStoryScanAt ? `最近同步：#${Number(st.autoStoryScanFloor ?? -1)} 楼` : "等待新正文生成"}</span>
+        </div>
+      </div>`;
+      outHtml += syncBanner
+        + modCard("fore", "伏笔与暗线", "可提前埋下自定义暗线设好过几楼或过几天自动展开，同时自动记录正文里的新伏笔与解开进度", () => renderStoryToolModule("fore"))
+        + modCard("know", "知情矩阵看板", "自动分清每桩秘密谁已经知道、谁还蒙在鼓里，防止不知情的角色突然未卜先知", () => renderStoryToolModule("know"));
+    }
+    return replaceLegacyForeTitles(outHtml);
+  };
+
+  VIEWS.settings = function () {
+    if (settingsSubTab === "vec") settingsSubTab = "proof";
+    const s = data.settings, names = { bg:"背景", panel:"卡片", text:"正文", muted:"辅助文字", accent:"强调", active:"选中标签", activeText:"选中文字", border:"边框" };
+    const subNav = renderSubNavBar("pd-sub-settings", settingsSubTab, [
+      ["proof", "校对与省流"],
+      ["api", `接口与分流${(s.apiChannels?.length) ? ` (${s.apiChannels.length})` : ""}`],
+      ["theme", "外观与备份"]
+    ]);
+    let outHtml = subNav;
+
+    if (settingsSubTab === "proof" || settingsSubTab === "all") {
+      const proofCard = card("校对力度、参考上文范围与临时叮嘱", `<div class="cs-grid">
+          <div><label style="margin-top:0">默认校对力度</label><select id="cs-level">${options(intensityList, s.intensity)}</select></div>
+          <div>${field("cs-context","参考前面多少楼作为上文 (1 ~ 500)",s.contextMessages,"number")}</div>
+        </div>
+        <div class="cs-grid">
+          <div>${field("cs-maxchars","参考上文最大字数上限",s.maxContextChars,"number")}</div>
+          <div>${field("cs-maxstyle","文风规则最大发送字数",s.maxStyleChars,"number")}</div>
+        </div>
+        <label>临时审稿叮嘱（选填，不改文风原稿时给 AI 的额外要求）</label>
+        <textarea id="cs-proof-extra" style="min-height:74px" placeholder="留空则不额外追加；可随时填写针对当前剧情或人称视角的审稿要求…">${esc(s.proofExtraPrompt || "")}</textarea>
+        ${acts(btn("pick", "导入补充指令", "line", "pd-proof-extra-file") + (s.proofExtraPrompt ? btn("pd-proof-extra-clear", "清空补充指令", "danger") : ""))}${file("pd-proof-extra-file", ".docx,.txt,.md,.json")}`, "set-proof");
+
+      const timerCard = card("定时综合检查与自动归纳周期", `<div class="cs-grid" style="align-items:end">
+          <div>${check("cs-periodic", s.periodicOn, "开启定时阶段综合检查")}${field("cs-pevery","每隔多少楼做一次综合检查 (2 ~ 500)",s.periodicEvery,"number")}</div>
+          <div>${check("cs-memon", s.memoryOn, "审稿时参考已存的剧情记忆")}${check("cs-memauto", s.memoryAuto, "后台自动让 AI 合并归纳剧情记忆")}${field("cs-mevery","无摘要标签时每隔多少楼总结一次 (2 ~ 300)",s.memoryEvery,"number")}</div>
+        </div>`, "set-timer");
+
+      outHtml += proofCard + timerCard + renderApiEcoCard();
+      if (settingsSubTab === "proof") outHtml += acts(btn("settings-save", "保存校对与省流设置"));
+    }
+
+    if (settingsSubTab === "api" || settingsSubTab === "all") {
+      outHtml += renderApiHubCards(false);
+      if (settingsSubTab === "api") outHtml += acts(btn("settings-save", "保存路由与接口设置"));
+    }
+
+    if (settingsSubTab === "theme" || settingsSubTab === "all") {
+      const skinCards = `<div class="pd-skin-grid">${Object.entries(SKIN_PRESETS).map(([k, sp]) =>
+        `<button class="cs-item" data-act="pd-skin" data-id="${k}" style="text-align:left;cursor:pointer;background:${sp.theme.bg};color:${sp.theme.text};border-color:${sp.theme.border}">
+          <div style="display:flex;gap:4px;margin-bottom:5px"><i style="width:12px;height:12px;border-radius:50%;background:${sp.theme.accent};display:inline-block"></i><i style="width:12px;height:12px;border-radius:50%;background:${sp.theme.active};display:inline-block"></i></div>
+          <strong style="font-size:12px;color:${sp.theme.text}">${esc(sp.label)}</strong>
+          <p style="font-size:10px;color:${sp.theme.muted};margin-top:2px">${esc(sp.note)}</p>
+        </button>`).join("")}</div>`;
+      const skinCard = card("一键主题皮肤", skinCards, "set-skin");
+      const paletteCard = card("自由调色板与外部美化导入", `<p class="cs-muted" style="margin:0 0 10px">点选颜色块或填入色号就能实时换色，聊天里的悬浮栏、小意角标、查词卡和浮球也会跟着一起变色。</p>
+        <div class="cs-grid">${Object.keys(DEFAULT_THEME).map(k => colorField(k, names[k], s.theme?.[k] || DEFAULT_THEME[k])).join("")}</div>
+        ${acts(
+          btn("pick", "导入界面美化", "soft", "cs-skin-file") +
+          btn("pd-theme-reset", "恢复默认亚麻配色", "line") +
+          (s.importedCss ? btn("pd-skin-clear", "清除外部皮肤", "danger") : "")
+        )}${file("cs-skin-file", ".css,.json")}`, "set-color");
+
+      const backupCard = card("全量配置与历史备份", `<div class="cs-item" data-guide="set-footer" style="background:var(--cs-bg)">
+          <strong>全量配置与历史备份 (.json)</strong>
+          <p>把文风、禁词表、接口参数（自动抹掉密钥防泄露）、剧情记忆和历史快照存成备份文件，换设备也能随时导入恢复。</p>
+          ${acts(btn("export", "导出全量备份") + btn("pick", "导入配置", "line", "cs-config-file"))}${file("cs-config-file", ".json")}
+        </div>`);
+
+      const syncCard = modCard("cloudSync", "跨设备酒馆服务端同步", "打开后会自动把设置备份到酒馆服务端（不含密钥），换手机或换浏览器时点一下就能拉取找回", () =>
+        acts(btn("pd-cloud-push", "推送至服务端", "soft") + btn("pd-cloud-pull", "从服务端恢复", "line")),
+        "set-sync"
+      );
+
+      const footerActs = `<div class="cs-actions" style="justify-content:space-between;padding-top:4px">
+        ${btn("settings-save", "保存全部设置")}
+        ${btn("pd-settings-reset", "恢复默认参数", "danger")}
+      </div>`;
+      outHtml += skinCard + paletteCard + backupCard + syncCard + footerActs;
+    }
+    return replaceLegacyForeTitles(outHtml);
+  };
+
+  // -------- 7. 长按正文悬浮窗 0ms 零延迟同步响应 --------
+  let zeroDelayPinnedCtx = null;
+
+  function showSelPopZeroDelay(e) {
+    if (!isScriptAlive()) { cleanupPdInstance(); return; }
+    if (e?.type === "touchend" || e?.type === "touchstart" || e?.type === "contextmenu") lastSelWasTouch = true;
+    else if (e?.type === "mouseup" && Date.now() - lastSelPopTouchAt > 500) lastSelWasTouch = false;
+
+    safeClearTimer(selCheckTimer);
+    selCheckTimer = null;
+
+    const p = ensureSelPop();
+    if (!p) return;
+    if (!F("floatSelect") && !F("dictLookup")) {
+      p.style.display = "none";
+      zeroDelayPinnedCtx = null;
+      return;
+    }
+    if (e?.target?.closest?.("#pd-sel-pop,#pd-dict-pop")) {
+      lastSelPopTouchAt = Date.now();
+      return;
+    }
+
+    const dictBtn = p.querySelector('button[data-selact="__dict__"]');
+    if (dictBtn) dictBtn.style.display = F("dictLookup") ? "" : "none";
+    p.querySelectorAll('button[data-selact]:not([data-selact="__dict__"])').forEach(btnEl => {
+      btnEl.style.display = F("floatSelect") ? "" : "none";
+    });
+    const collapsed = data.settings.selPopCollapsed !== false;
+    p.classList.toggle("is-collapsed", collapsed);
+
+    const live = readLiveMesSelection();
+    if (live && live.rect) {
+      selCtx = live;
+      zeroDelayPinnedCtx = { ...live };
+      syncHostThemeVars();
+      p.style.display = "flex";
+      positionSelPop(p, live.rect);
+      return;
+    }
+
+    if (isPressingSelPop || Date.now() - lastSelPopTouchAt < 500 || (zeroDelayPinnedCtx && p.style.display === "flex" && !p.classList.contains("is-collapsed"))) {
+      return;
+    }
+    p.style.display = "none";
+    zeroDelayPinnedCtx = null;
+    selCtx = null;
+  }
+
+  try { ensureSelPop(); } catch {}
+  UI_DOC.addEventListener("selectionchange", showSelPopZeroDelay, true);
+  UI_DOC.addEventListener("contextmenu", showSelPopZeroDelay, true);
+  UI_DOC.addEventListener("touchend", showSelPopZeroDelay, { capture: true, passive: true });
+  UI_DOC.addEventListener("mouseup", showSelPopZeroDelay, true);
+
+  const V205_HOST_CSS = `
+  #pd-sel-pop, #pd-sel-pop * { transition: none !important; animation: none !important; }
+  `;
+  const _ensureHostStyle205 = ensureHostStyle;
+  ensureHostStyle = function () {
+    _ensureHostStyle205();
+    let el = UI_DOC.getElementById("pd-v205-host-css");
+    if (!el) {
+      el = UI_DOC.createElement("style");
+      el.id = "pd-v205-host-css";
+      el.dataset.pdInst = PD_INSTANCE_ID;
+      (UI_DOC.head || UI_DOC.documentElement).appendChild(el);
+    }
+    if (el.textContent !== V205_HOST_CSS) el.textContent = V205_HOST_CSS;
+  };
+  ensureHostStyle();
+
+  // -------- 8. 全套大白话教程（只用大白话讲清功能怎么用，不写任何改动记录） --------
+  Object.assign(GUIDE, {
+    home: [
+      { sel: ".cs-tabs", title: "顶部导航栏：左右滑动切换页面", text: "手指左右滑动（或滚动鼠标滚轮）就能切换不同页面：\n•「极简版」把最常用的功能收在 6 个页面里，日常看文够用又清爽；\n• 想用角色访谈、剧情骰子、伏笔与暗线、体检透视或单独设置副接口时，点右上角切到「专业版」就能看到全部 11 个页面。" },
+      { sel: '[data-act="pd-toggle-uimode"]', title: "极简版 / 专业版切换", text: "点一下就能在清爽的「极简版」和完整的「专业版」之间来回切，两边存的文风、禁词和记忆完全通用，不会丢东西。" },
+      { sel: '[data-guide="home-dog"]', title: "小狗状态台与 AI 味打分", text: "这只腊肠犬会告诉你后台有没有正在跑的任务，并免费算出最新一楼的「AI 味分数（0~100分）」。分数越低，说明套话和重复句越少、读起来越自然。" },
+      { sel: '[data-guide="home-plan"]', title: "常用操作与核心开关", text: "•「校对最新楼」：让 AI 按你选的文风和禁词把最新一楼润色一遍；\n•「本地秒修」：不花额度，一秒清掉连串感叹号问号并按替换表换词；\n•「小意伴读」：让伴读搭子小意给最新一楼写几句段尾随笔；\n• 下方开关可以随时开关「生成时禁词检测」「自动校对」「先审后改」「小意随笔」和「划词手动查词」。" },
+      { sel: '[data-guide="home-simple-guide"]', title: "新手三步快速配置", text: "顺着这三张卡片点进去就能配好：\n01 选好或导入喜欢的文风；\n02 填好不想看到的禁词、保护好角色名字；\n03 单楼改文、导出小说或管理长期剧情记忆。" },
+      { sel: '[data-guide="home-stats"]', title: "字数流量与省钱统计", text: "帮你记下今天和总共用了多少字数流量、请求成功率，以及本地秒修和省流过滤帮你省下了多少次接口调用。" },
+      { sel: '[data-guide="home-api-monitor"]', title: "各功能花费明细与余额查询", text: "能分开看审稿、记忆、小意随笔各自花了多少流量，还能填入接口密钥直接查账户里还剩多少余额。" },
+      { sel: '[data-guide="home-log"]', title: "最近调用记录", text: "按时间列出最近每次请求用了哪个接口、花了多少时间，支持导出表格或清零重记。" },
+      { sel: '[data-act="help"]', title: "使用指南手册", text: "遇到不明白的按钮或名词，点右上角「指南」就能看大白话说明、分步框选教学和常见问题解答。" }
+    ],
+    plan: [
+      { sel: '[data-guide="plan-lib"]', title: "文风库：导入、提取与多套叠加", text: "把你喜欢的写作风格规矩放进这里，AI 写新正文和事后润色时都会照着写：\n• 可以导入本地文件、自己新建手写，也能点「从世界书导入」或「从预设导入」把酒馆里现成的文风直接提取过来；\n• 支持点「加入叠加」让好几套文风同时生效，还能上下调整哪套优先。" },
+      { sel: '[data-guide="plan-bind"]', title: "给不同角色卡绑定专属方案", text: "如果你同时玩古风卡和现代卡，可以在这里把特定的文风和禁词表绑到对应的角色卡或世界书上。以后切到哪张卡，就会自动换上哪套规矩。" },
+      { sel: '[data-guide="plan-profile-item"]', title: "已绑定的专属方案", text: "当前聊天正在用的方案会亮起绿标，随时可以点「载入修改」调整内容。" }
+    ],
+    rules: [
+      { sel: '[data-guide="rules-liveban"]', title: "写正文时防禁词与波浪线提醒", text: "• 写新回复前会先把禁词单子交代给 AI，让它动笔时直接绕开；\n• AI 吐字过程中会在本地实时盯着，写完后如果还有漏网的禁词，会在正文里画上波浪线标出来，点一下波浪线就能秒修或让 AI 改写。" },
+      { sel: '[data-guide="rules-scope"]', title: "旁白和台词分开管 & 双语卡括号台词保护", text: "• 把叙述旁白和引号里角色说的话分开对待，免得把角色生动的口语改得太死板；\n• 玩外文双语卡时，紧跟在外文台词后面括号里的中文翻译台词会被严密保护起来，审稿时只润色旁白，不会动括号里的角色原话。" },
+      { sel: '[data-guide="rules-ban-add"]', title: "添加禁词表", text: "支持直接导入本地文档，或者手填讨厌的词句（中间可以用 * 号代表任意字，比如 `并非*而是`）。如果有一整篇复杂的写作禁令说明，也可以粘进去点拆解按钮自动分成词条和规则。" },
+      { sel: '[data-guide="rules-ban-item"]', title: "管理禁词卡片", text: "每张禁词表都能单独暂停、启用，或者在「强制必改」和「建议少用」之间切换；点开列表后直接点某一个词就能修改。" },
+      { sel: '[data-guide="rules-protect-words"]', title: "角色名与设定词自动保护", text: "会自动认出当前角色的名字、你的名字、地名和世界书专有词保护起来，不让 AI 审稿时乱改名字，也不会把角色名字误判成重复废词；同时把思考过程和状态栏严密锁好不弄坏格式。" },
+      { sel: '[data-guide="rules-banmode"]', title: "禁词处理方式与固定替换词", text: "你可以选让 AI 顺着上下文自然改写、直接删掉，或者按你填的「原词 → 新词」对照表直接替换。" }
+    ],
+    flags: [
+      { sel: '[data-guide="flags-core"]', title: "审稿与历史快照开关", text: "管理实时检词、自动校对、先审后改、红绿对比、口味学习等主要开关，点一下滑块马上生效。" },
+      { sel: '[data-guide="flags-surgery"]', title: "省流补丁与防重复提醒", text: "打开「增量极速校对」后，AI 审稿时不用把整篇正文重抄一遍，只挑出需要改的那几句话发回来，又快又省流量，还不怕长文写一半断掉。" },
+      { sel: '[data-guide="flags-ux"]', title: "聊天界面小工具与防误触", text: "• 在聊天正文里长按或选中一段话，会弹出跟当前配色一致的「审稿 ▾」小胶囊，自动躲开其他插件的气泡不挡字，点开就能查词、改句子或叫小意来评；\n• 每层楼底下的小工具条带折叠锁和二次确认，手机上下滑屏幕看文不怕误触。" }
+    ],
+    edit: [
+      { sel: '[data-guide="floor-picker"]', title: "挑任意楼层重改与划词局部润色", text: "下拉框能翻回以前任意一楼单独校对或秒修；在下面的正文框里用鼠标或手指涂选不满意的一两句话，点按钮就能只改那一小段并填回原楼层。" },
+      { sel: '[data-mod="xiaoyi"]', title: "小意随笔：段尾角标陪读与手账收藏", text: "小意就像坐在你旁边一起看书的活人朋友：\n• 有随笔的段落末尾会出现小巧的数字角标，点开就能看小意对这句的吐槽或随感，还能跟她一对一接话闲聊，喜欢的句子点「收藏」就能收进手账夹；\n• 可以切换犀利吐槽、温润随笔、细节显微镜、知己共情、前排吃瓜等性格，也能设定每楼写几条；想让她专门评某句话，在正文选中那句话点「小意评」就行。" },
+      { sel: '[data-guide="edit-simple-undo"]', title: "一键退回修改前", text: "列出最近刚改过的几层楼，觉得哪次改得不如原版，点「恢复修改前」马上变回原样。" },
+      { sel: '[data-guide="edit-simple-export"]', title: "导出干净的小说文件", text: "自动去掉思考过程、摘要框、选项和随笔角标，只留干干净净的小说正文，支持存成带排版缩进的 Word 文档、纯文本或 Markdown 文件。" },
+      { sel: '[data-guide="edit-batch"]', title: "多楼层批量处理", text: "填好起始楼层和结束楼层，能一口气给这一整段历史楼层批量做本地秒修，或者排队让 AI 按规矩重审一遍。" },
+      { sel: '[data-guide="edit-diff"]', title: "待审队列：先看红绿对比再决定", text: "打开「先审后改」后，AI 改好的稿子不会直接覆盖正文，而是先放在这里用红色标出删掉的旧句、绿色标出换上的新句。你可以把不喜欢的那几处勾掉，再点应用。" },
+      { sel: '[data-mod="swipeMixer"]', title: "百衲衣拼贴台：多版回复挑好段子拼一起", text: "同一楼刷出了好几个不同回复，觉得第一版的开头好、第二版的对话好？在这里点哪段就拼哪段，能原样直拼，也能让 AI 顺一下衔接处再写回楼层。" }
+    ],
+    story: [
+      { sel: ".pd-scheme-grid", title: "两种主记忆模式（可搭配向量记忆）", text: "按你的习惯二选一，两边不会同时塞重复内容：\n•「四维叙事账本」：跟着正文自动记下故事时间、大事件总纲、人物身上的物品伤势和在场关系，删楼也会自动退回；\n•「摘要导入世界书」：把每楼的小总结攒起来合并成大事记，同步写进酒馆的世界书里。" },
+      { sel: '[data-guide="story-preset-mount"]', title: "酒馆预设挂载", text: "既可以让 AI 归纳记忆时带上酒馆预设里的特定条目要求，也可以点一下按钮，把记忆槽位直接挂进当前酒馆预设里。" },
+      { sel: '[data-guide="story-omni-ledger"]', title: "四维叙事账本", text: "替你管好四件事：故事现在到了哪天哪个时辰、以前的大事件总纲、角色身上受的伤或拿的东西（客观状态账本）、以及眼下在场人物之间的恩怨约定（不在场的人自动收起省流量）。" },
+      { sel: '[data-guide="story-raw-pool"]', title: "楼层原摘要池（自动拾取）", text: "每次 AI 发出新回复，楼层里自带的摘要就会自动存进这里；攒够一定条数可以点「AI 归纳摘要」把零散记录合并成清爽的大事记。" },
+      { sel: '[data-guide="story-mem-box"]', title: "阶段归纳纪要", text: "合并去重后的主线大事记都在这里，随时可以手动增删修改；选了「摘要导入世界书」模式时，点下方按钮就能同步进世界书。" },
+      { sel: '[data-mod="vecMem"]', title: "向量记忆：翻找早期细节与跨窗口继承", text: "打开后可以和上面的四维账本或世界书摘要一起配合用。哪怕聊了几百楼，或者给同一个角色新建了第二个聊天窗口，它也能像搜聊天记录一样把和眼下剧情有关的旧细节翻出来给 AI 参考。" },
+      { sel: '[data-mod="dice"]', title: "剧情骰子轮盘", text: "卡文不知道下一步怎么发展时，选个气氛方向摇出四张走向点子卡；满意的可以锁住，点「装载」就能让下一轮剧情照着这个方向演。" },
+      { sel: '[data-mod="recap"]', title: "前情提要导读笺", text: "把故事整理成「前情脉络 / 当下定格 / 未决悬念」三段小卡片，几天没玩打开看一眼就能立刻接上戏。" },
+      { sel: '[data-guide="story-hidden-lines"]', fallback: '[data-mod="fore"]', title: "伏笔与暗线：提前埋暗线到期自动展开", text: "• 上半区可以自己提前埋暗线：写好你想藏的剧情和切入方式，自由选择「过多少楼层」或者「故事里过多少天」自动展开。倒计时一到，就会悄悄交代 AI 在那一轮正文里自然引爆并标为已展开；\n• 下半区会自动追踪正文里出现的普通伏笔和解开进度，超 20 楼没解开的线索会亮标提醒，随时能点「下轮催收」。" },
+      { sel: '[data-mod="know"]', title: "知情矩阵：防角色隔空读心", text: "自动跟着正文记录每桩秘密“谁知道（绿框）”、“谁不知道（红框）”，审稿和写正文时严防毫不知情的角色突然像开了天眼一样说漏嘴。" }
+    ],
+    role: [
+      { sel: '[data-mod="dialPrompt"]', title: "角色对白规则卡", text: "专门管角色开口说话的习惯（比如自称、口头禅、句式长短、绝不会说的词），可以同时开好几张卡保护角色腔调不走样。" },
+      { sel: '[data-guide="role-sq-askbox"]', fallback: '[data-mod="silentQA"]', title: "后台角色静默访谈室", text: "不会往聊天窗口发消息，而是在后台悄悄问 AI：“角色刚才那句话心里到底怎么想的？”帮你摸清角色动机，常用的问题还能存成快捷按钮。" },
+      { sel: '[data-guide="role-qa-prebox"]', fallback: '[data-mod="silentQA"]', title: "写正文前先推演角色心理", text: "可以把访谈得出的角色真实想法悄悄带进下一轮写作里，也能打开自动推演，让 AI 每次动笔前先在后台想清楚角色此刻的心境再写正文。" },
+      { sel: '[data-mod="steal"]', title: "抢话警报", text: "帮你盯着 AI 有没有越界替你的角色开口说话、做决定或强行替你写心理活动。" }
+    ],
+    check: [
+      { sel: '[data-mod="xray"]', title: "文稿 X 光四色透视", text: "给整楼正文涂上四种颜色：青色是台词、琥珀色是动作、紫色是心理描写、红波浪线是禁词或套话，一眼看出是不是光写心理不写动作。" },
+      { sel: '[data-mod="arena"]', title: "多回复擂台比拼", text: "同一楼刷了好几个回复拿不定主意选哪个？这里会免费按套话最少排个名，也能让 AI 帮你挑出最贴合文风的那一版。" },
+      { sel: '[data-mod="smell"]', title: "最近 40 楼 AI 味走势图", text: "用折线图画出最近几十楼的套话多少变化，方便看出文笔有没有越写越僵。" },
+      { sel: '[data-guide="check-switches"]', title: "重复词句雷达", text: "免费找出最近几楼里翻来覆去出现的口头禅、固定套话和一模一样的句子开头（自动跳过了人名和地名），词条旁边点一下就能加进保护词或禁词表。" },
+      { sel: '[data-guide="check-conflict"]', title: "规则冲突检查", text: "帮你检查有没有同一个词既放进了禁词表、又写进了文风要求或保护词里，避免两条规矩互相打架。" },
+      { sel: '[data-mod="wanted"]', title: "禁词通缉榜", text: "统计哪些禁词在 AI 初稿里犯得最多，让你一眼看清当前模型最爱犯哪些老毛病。" }
+    ],
+    history: [
+      { sel: '[data-guide="history-list"]', title: "版本时光机", text: "每次改文前后都会自动留底存档。点开能看红绿字对比，不管什么时候想后悔，点一下就能恢复到修改前或修改后的样子。" },
+      { sel: '[data-mod="novel"]', title: "分章导出小说", text: "设好书名和每多少楼算一章，就能把聊天记录整理成干干净净的 Word、TXT 或 Markdown 小说文件存到本地。" }
+    ],
+    settings: [
+      { sel: '[data-guide="set-proof"]', title: "校对力度与参考楼层数", text: "设置平时默认用轻度纠错、标准校对还是深度润色，以及每次审稿往前参考多少楼剧情。" },
+      { sel: '[data-guide="set-eco"]', title: "省流量设置", text: "打开省流预筛后，如果新写出来的一楼既没犯禁词、AI 味分数又很低，就直接放行不再花流量重改一遍。" },
+      { sel: '[data-guide="set-api"]', title: "添加副接口渠道", text: "可以额外添加便宜又快的副接口（支持拉取模型列表和测试连接），密钥只存在你自己的浏览器里，导出备份时会自动抹掉保安全。" },
+      { sel: '[data-guide="set-routes"]', title: "给不同功能分配不同接口", text: "可以让正经写文和审稿继续用酒馆主接口，把归纳记忆、小意随笔、查词、角色访谈这些辅助活儿分给便宜的副接口干。" },
+      { sel: '[data-guide="set-skin"]', title: "更换皮肤与自定义颜色", text: "内置四套护眼配色，也能自己点色盘调色，面板和聊天里的悬浮工具条都会同步换装。" },
+      { sel: '[data-guide="set-footer"]', title: "备份文件与跨设备同步", text: "支持把全部设置和记忆导出成 JSON 备份文件，或者同步到酒馆服务端，换手机或清缓存后一键找回。" }
+    ],
+    logs: [
+      { sel: ".pd-kv-strip", fallback: ".cs-card", title: "实时运行日志与环境自检", text: "平时后台跑了什么任务、花了几秒、或者接口为什么报错，都会用清楚的记录列在这里（自动隐藏密钥），点「执行环境自检」还能快速检查各项状态。" },
+      { sel: "#pd-fb-dropzone", fallback: "#pd-fb-text", title: "问题反馈与截图打包", text: "碰到奇怪的问题时，写两句说明、选上或粘贴几张截图，点「下载反馈包」就能连同脱敏日志一起打包存好。" }
+    ]
+  });
+
+  ACTIONS.help = () => {
+    endTour();
+    const box = UI_DOC.createElement("div");
+    box.id = "pd-tour";
+    box.style.cssText = "position:absolute;inset:0;z-index:20;background:rgba(34,31,28,.46);display:flex;align-items:center;justify-content:center;padding:10px";
+
+    const quickStartCards = [
+      ["这个工具是干嘛的？", "你可以把它当成住进酒馆里的「随身改文编辑 + 同桌看书搭子 + 长篇记事管家」：\n1. 帮正文去套话：写新回复前先把你喜欢的文风和禁词交代给 AI，写完还能自动润色或给你看红绿字对比，不会乱改角色名字、状态栏和双语卡括号里的中文台词；\n2. 陪你边看边聊：伴读搭子「小意」会在精彩段落末尾挂上小数字角标，点开就能看她像活人朋友一样接话吐槽或写随感，你还能跟她来回斗嘴聊天；\n3. 随手查生僻词和设定：在正文里选中词语点开「审稿 ▾」再点「查词」，就能看读音、意思、古书出处和世界书里的设定；\n4. 聊几百楼也不忘事：自动记下每楼重点、人物物品伤势、谁知道什么秘密，还能自己提前埋暗线，设好过几楼或过几天自动在正文里演出来。"],
+      ["三步就能上手用", "• 第一步（直接开聊）：默认已经帮你开好了角色名保护、自动收摘要和小意伴读，正常发消息玩就行；\n• 第二步（加文风和禁词）：去「文风」页导入文件，或者直接从你的世界书、预设里把文风提出来；不想在文里看见的口头禅填进「规则」页（平时在正文里选中讨厌的词点「+禁词」也行）；\n• 第三步（管好长篇记忆与暗线）：去「记忆 / 剧情」页选好你习惯的记事方式（四维叙事账本或摘要导入世界书，都能搭配向量记忆一起用）；想埋伏笔的话，在「伏笔与暗线」里写好暗线并设好过几楼或几天展开即可。"],
+      ["聊天界面上的 4 个小挂件怎么用？", "1. 划词弹出的「审稿 ▾」小胶囊：在正文里长按或选中一段字就会秒弹出来，平时折成小胶囊并且会自动避开其他插件的气泡不挡字。点开就能「查词 / 换说法 / 去AI味 / 小意评 / +保护 / +禁词」；\n2. 段落末尾的「小意」数字角标：点开就能看小意对这一段的随笔，对应原句会亮起柔和底色，底下能点「接话」跟她聊，或者点「收藏」存进手账夹；\n3. 每层楼底下的「AI味 · 操作」条：默认把修改按钮锁在「操作」里面防手机滑屏误触，点开能看原地对比、X光染色、秒修或重审；\n4. 屏幕边上的「小狗浮球」：能拖到屏幕左边或右边贴边放，点一下弹快捷菜单，连点两下直接打开主面板。"],
+      ["极简版与专业版有什么区别？", "• 顶部目录栏左右滑动就能切页面；\n•「极简版（6页）」只摆最常用的引导、文风、规则、审稿、记忆、日志，界面简单不眼花；\n• 点右上角「专业版（11页）」会展开全部进阶工作台，包括角色台词卡、后台静默访谈、剧情骰子、前情导读卡、伏笔与暗线、知情矩阵、X光体检和副接口分流。"]
+    ];
+
+    const workflow = [
+      ["1. 引导 / 概览页 —— 常用按钮与流量账单", "看最新楼的 AI 味分数，一键校对、本地秒修、叫小意伴读或开关先审后改；专业版还能看各功能花了多少流量、查接口账户余额。"],
+      ["2. 文风页 —— 导入提取文风与多套叠加", "能导入本地文件、自己手写，也能直接从世界书或酒馆预设里把现成的文风条目提出来，支持多套文风叠在一起用。"],
+      ["3. 规则页 —— 禁词盯防、双语台词保护与锁名字", "写文前提醒 AI 避开禁词、写完用波浪线标出漏网禁词；把旁白和角色台词分开管，严密保护双语卡括号里的中文翻译台词、角色真名和状态栏格式。"],
+      ["4. 审稿 / 修订页 —— 局部改句、小意随笔与多回复拼贴", "挑任意一楼单独改、涂选几句话局部润色、设置小意随笔的性格和每楼条数；专业版还能多楼层批量改、看红绿字勾选确认、把同楼好几个回复的精彩段落拼成一篇。"],
+      ["5. 记忆 / 剧情页 —— 长期记事、预设挂载、埋暗线与骰子", "在「四维叙事账本」和「摘要导入世界书」里二选一做主记忆，还能挂上酒馆预设和向量搜索；专业版里可以用剧情骰子找灵感、看三段式前情提要、在「伏笔与暗线」里提前埋暗线定时或定楼自动展开，以及用知情矩阵防角色说漏嘴。"],
+      ["6. 角色页（专业版）—— 台词规矩、后台访谈与防抢话", "给角色定说话规矩；在后台悄悄采访角色真心话并带进下一轮写作里；检查 AI 有没有越界替你的角色说话做决定。"],
+      ["7. 体检 / 版本 / 设置 / 日志页 —— 查毛病、导小说、分流接口与反馈", "「体检」看四色成分比例、找重复口头禅和规则冲突；「版本」随时后悔回退或分章导出小说文档；「设置」绑便宜的副接口省钱、换皮肤和导出备份；「日志」看后台运行情况或打包截图反馈问题。"]
+    ];
+
+    const glossaryGroups = [
+      ["看文陪读与划词工具", [
+        ["「审稿 ▾」划词小胶囊", "在聊天正文里选中文字时弹出的快捷条。平时收成小胶囊省地方，还会自动绕开其他插件的气泡；点开就能查词、改写选中的句子、叫小意来评这一句，或者把选中的词加进保护名单和禁词表。"],
+        ["小意随笔与段尾角标", "小意是陪你一起看书的单人搭子，有犀利吐槽、温润随笔、细节显微镜、知己共情、前排吃瓜五种内置性格。她只站在刚读到那一段的视角像活人一样接话，不会偷看后文剧透；点开段落末尾的小角标就能看随笔、跟她接话或收进手账夹。"],
+        ["双语卡括号台词保护", "玩外文双语角色卡时，像 `\"Stay here.\"（留在这儿。）` 这样紧跟在外文台词后面的中文括号台词，审稿时会被原封不动保护起来，只改真正的叙述旁白，不怕把翻译台词改丢或改串味。"],
+        ["手动查词卡", "选中不认识的字词或四字成语后点「查词」才会打开，能同时查出拼音、本义、古书出处，以及你当前世界书和角色卡里有没有关于这个词的设定，点底下的按钮还能让 AI 结合当前这句话讲讲言外之意。"]
+      ]],
+      ["长期记忆、伏笔与暗线", [
+        ["四维叙事账本", "不用多花一次接口请求，跟着每次生成正文自动帮你记下四样东西：故事时间到了哪天、以前的大事件总纲、角色身上的伤势物品位置、以及眼下在场人物的关系约定。不在场的人会自动收起来省流量，删楼时账本也会自动退回那一楼之前的状态。"],
+        ["摘要导入世界书", "自动把每一楼自带的小摘要收集起来，攒够条数后让 AI 合并去重成干净的阶段大事记，写进酒馆的世界书条目里，方便习惯直接在世界书面板看记录的人使用。"],
+        ["向量记忆与跨窗口继承", "像给过去所有剧情建了个智能搜索库，写新剧情或审稿时自动把和眼前话题有关的早期细节翻出来参考。给同一个角色开新聊天窗口写第二卷时，也能直接搜到旧窗口里的共同回忆；点「封存记忆」存进角色保险箱后，就算删了旧聊天记录也不会忘。"],
+        ["酒馆预设挂载与 {{pdMem::...}} 宏", "既能让 AI 合并记忆时参考你酒馆预设里的特定条目，也能一键把 `{{pdMem::all}}` 记忆槽挂进酒馆预设里（还能单独写 `{{pdMem::时间}}`、`{{pdMem::状态}}`、`{{pdMem::羁绊}}` 按需调用）。"],
+        ["剧情埋暗线（定楼 / 定天自动展开）", "在「伏笔与暗线」里可以自己提前写好一条暗线（比如藏在身上的密信败露、远方救兵赶到），自由选择「过多少楼层」或者「故事里发展多少天」自动展开。脚本会自动数楼层和算故事跨过的天数，一到点就悄悄安排 AI 在那一轮正文里自然演出来。"],
+        ["知情矩阵", "自动列清故事里的每个秘密“谁在场知道”、“谁还不知道”，防止毫不知情的角色突然像开了天眼一样接话穿帮。"]
+      ]],
+      ["审稿润色与省钱分流", [
+        ["AI 味分数与本地秒修", "AI 味分数是在本地免费算出来的套话浓度分，越低越自然。「本地秒修」也是完全免费不走接口的，一秒修好连串标点并替换掉你设好替换词的禁词。"],
+        ["先审后改（红绿字对比）", "打开后 AI 改完的稿子不会直接替换正文，你能在聊天楼层底下或审稿页看到红字（删掉的原句）和绿字（换上的新句），满意再点应用，不喜欢哪句还能单独勾掉。"],
+        ["主接口与副接口分流", "酒馆顶栏连着的叫主接口；你可以在设置里再加一个便宜反应快的副接口，把合并记忆、小意随笔、查词、后台访谈这些辅助活儿分给副接口，省钱又不耽误主接口写高质量正文。"]
+      ]]
+    ];
+
+    const faqItems = [
+      ["1. 怎么提前埋一条暗线，让它在十几楼或者故事里过几天后自动触发？", "切到专业版的「剧情 → 伏笔与知情 → 伏笔与暗线」，点「+ 埋设新暗线」：\n填好你想埋的暗线剧情（还可以顺手填一句希望怎么自然引出），然后在下拉框选「经过多少楼层自动展开」或「剧情发展多少天自动展开」，填上楼层数或天数点保存就行。脚本会自动盯着楼层和故事里跨过的天数，一到点就会在那一轮正文里自然展开；想提前引爆随时点「下轮立即展开」即可。"],
+      ["2. 四维叙事账本、摘要导入世界书和向量记忆怎么搭配最合适？", "「四维叙事账本」和「摘要导入世界书」是二选一的主记忆：平时推荐选「四维叙事账本」，跟着正文自动记状态而且删楼能自动退回；如果你更喜欢在酒馆自带的世界书面板里看总结，就选「摘要导入世界书」。不管选哪一种，都可以同时打开同一页下方的「向量记忆」，让它帮你翻找几百楼以前的具体细节。"],
+      ["3. 小意随笔怎么调性格、怎么控制每楼出几条？", "在「审稿 / 修订 → 小意随笔」里可以选犀利吐槽、温润随笔、细节显微镜、知己共情、前排吃瓜或自定义人设，并在条数里选 `1 条 / 2 条 / 3 条 / 2~3 条 / 3~5 条`。打开跟随正文同步输出后，AI 写正文时会顺带把小意随笔一起带回来，不用多花一次请求。"],
+      ["4. 在手机上长按正文选字时，悬浮条会不会挡住字或者和别的插件撞在一起？", "不会。「审稿 ▾」平时是收起来的小胶囊，而且会自动找空位躲开选中的文字和其他插件的气泡；需要查词或改句子时点一下「审稿 ▾」就展开了，用完点「‹ 收起」就能折回去。"],
+      ["5. 为什么点了校对却提示放弃覆盖、正文没变？", "这是安全保护在起作用：如果接口中途断了导致返回字数少了一大截，或者把状态栏标签、保护词、角色真名弄丢了，脚本会立刻拦住不覆盖你的原正文，保护存档不坏。到「日志」页看一眼就能知道具体原因。"],
+      ["6. 换了手机或者清理浏览器前怎么保存自己的配置？", "去「设置 → 外观与备份」点「导出全量备份」存成 `.json` 文件，或者打开「跨设备酒馆服务端同步」点「推送至服务端」，以后随时能一键导入或拉取找回。"]
+    ];
+
+    const renderHelpBody = () => {
+      const autoOn = data.settings.autoGuideOn !== false;
+      const simpleNow = typeof isSimpleUi === "function" && isSimpleUi();
+      let mainSection = "";
+      if (helpManualTab === "quickstart") {
+        mainSection = `<div class="cs-list" style="margin:6px 0 12px">${quickStartCards.map(([h, p]) =>
+          `<div style="padding:11px 13px;border-radius:12px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da)">
+            <strong style="font-size:12.5px;color:var(--cs-text,#2f2c2a);display:block">${esc(h)}</strong>
+            <p style="margin:6px 0 0;font-size:11.8px;line-height:1.68;white-space:pre-line;color:var(--cs-text,#2f2c2a)">${esc(p)}</p>
+          </div>`
+        ).join("")}</div>`;
+      } else if (helpManualTab === "guide") {
+        const simpleTourBtns = SIMPLE_TABS.map(([k, n]) =>
+          `<button type="button" data-gtab="${k}" data-gmode="simple" style="padding:6px 11px;font-size:11.5px;${(simpleNow && k === activeTab) ? "border-color:var(--cs-accent);color:var(--cs-accent);font-weight:600" : ""}">${esc(n)}</button>`
+        ).join("");
+        const proTourBtns = TABS.map(([k, n]) =>
+          `<button type="button" data-gtab="${k}" data-gmode="pro" style="padding:6px 11px;font-size:11.5px;${(!simpleNow && k === activeTab) ? "border-color:var(--cs-accent);color:var(--cs-accent);font-weight:600" : ""}">${esc(n)}</button>`
+        ).join("");
+        mainSection = `<p style="margin:4px 0 9px;font-size:11.5px">下面用大白话列出每个页面的用处，点底下的页面按钮还能直接框出画面手把手带你认位置：</p>
+        <div class="cs-list" style="margin:0 0 12px">${workflow.map(([h, p]) =>
+          `<div style="padding:9px 12px;border-radius:11px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da)"><strong style="font-size:12px;color:var(--cs-text,#2f2c2a)">${esc(h)}</strong><p style="margin:4px 0 0;font-size:11.5px;line-height:1.62;color:var(--cs-muted,#8c857e)">${esc(p)}</p></div>`
+        ).join("")}</div>
+        <div style="padding:10px 12px;border-radius:12px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da);margin-bottom:10px">
+          <strong style="font-size:12px;display:block;margin-bottom:6px;color:var(--cs-text,#2f2c2a)">极简版 6 页实景框选教学：</strong>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${simpleTourBtns}</div>
+          <strong style="font-size:12px;display:block;margin-bottom:6px;color:var(--cs-text,#2f2c2a)">专业版 11 页实景框选教学：</strong>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">${proTourBtns}</div>
+        </div>
+        <label class="cs-switch" style="margin:6px 0 10px;color:var(--cs-text,#2f2c2a)"><input id="pd-autoguide-sw" type="checkbox" ${autoOn ? "checked" : ""}> 第一次点进没看过的页面时自动弹出框选教学</label>`;
+      } else if (helpManualTab === "glossary") {
+        mainSection = `<p style="margin:4px 0 10px;font-size:11.5px">把面板里的词全都翻译成大白话（点分类标题可展开）：</p>
+        <div class="cs-list" style="margin-bottom:12px">${glossaryGroups.map(([gTitle, entries], gIdx) =>
+          `<details style="border:1px solid var(--cs-border,#e6e1da);border-radius:12px;background:var(--cs-bg,#f6f4f0);padding:8px 11px" ${gIdx === 0 ? "open" : ""}>
+            <summary style="cursor:pointer;font-weight:650;font-size:12.5px;color:var(--cs-text,#2f2c2a)">${esc(gTitle)}（${entries.length} 项）</summary>
+            <div class="cs-list" style="margin-top:8px">${entries.map(([term, desc]) =>
+              `<div style="padding:9px 11px;border-radius:9px;background:var(--cs-panel,#fcfbf9);border:1px solid var(--cs-border,#e6e1da)">
+                <strong style="font-size:12px;color:var(--cs-accent,#8d7f77)">${esc(term)}</strong>
+                <p style="margin:5px 0 0;font-size:11.6px;line-height:1.65;white-space:pre-line;color:var(--cs-text,#2f2c2a)">${esc(desc)}</p>
+              </div>`
+            ).join("")}</div>
+          </details>`
+        ).join("")}</div>`;
+      } else {
+        mainSection = `<div class="cs-list" style="margin:6px 0 12px">${faqItems.map(([qTitle, aBody]) =>
+          `<div style="padding:10px 12px;border-radius:11px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da)">
+            <strong style="font-size:12px;color:var(--cs-text,#2f2c2a);display:block">${esc(qTitle)}</strong>
+            <p style="margin:5px 0 0;font-size:11.6px;line-height:1.66;white-space:pre-line;color:var(--cs-muted,#8c857e)">${esc(aBody)}</p>
+          </div>`
+        ).join("")}</div>`;
+      }
+
+      box.innerHTML = `<div class="pd-bubble" style="position:static;width:min(620px,95vw);max-width:620px;max-height:86vh;display:flex;flex-direction:column;padding:16px 18px">
+        <div class="cs-row" style="margin-bottom:8px;flex:none">
+          <h3 style="margin:0">Plot detector 使用指南 (v${PD_VER_205})</h3>
+          <button data-g="close" style="padding:4px 10px">×</button>
+        </div>
+        <div class="pd-help-tabs" style="margin-bottom:10px;flex:none">
+          ${[
+            ["quickstart", "新手三分钟"],
+            ["guide", "各页功能与框选教学"],
+            ["glossary", "大白话词典"],
+            ["faq", "常见问题"]
+          ].map(([k, label]) => `<button type="button" data-htab="${k}" class="${helpManualTab === k ? "pd-main" : ""}" style="padding:6px 12px;border-radius:999px;font-size:11.5px">${label}</button>`).join("")}
+        </div>
+        <div style="flex:1;overflow-y:auto;min-height:0;padding-right:2px">${mainSection}</div>
+        <div class="cs-row" style="flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--cs-border,#e6e1da);flex:none">
+          <button data-g="reset-all">重新看全部教学</button>
+          <div style="display:flex;gap:8px">
+            <button data-g="replay">框选讲解当前页</button>
+            <button data-g="close" class="pd-main">关闭</button>
+          </div>
+        </div>
+      </div>`;
+      box.querySelector("#pd-autoguide-sw")?.addEventListener("change", e => {
+        data.settings.autoGuideOn = e.target.checked;
+        saveData();
+      });
+    };
+
+    renderHelpBody();
+    modalNode.appendChild(box);
+    box.addEventListener("click", e => {
+      e.stopPropagation();
+      const hTabBtn = e.target.closest("button[data-htab]");
+      if (hTabBtn) {
+        helpManualTab = hTabBtn.dataset.htab || "quickstart";
+        renderHelpBody();
+        return;
+      }
+      const tabBtn = e.target.closest("button[data-gtab]");
+      if (tabBtn) {
+        if (typeof syncCurrentTabDrafts === "function") syncCurrentTabDrafts();
+        const targetTab = tabBtn.dataset.gtab;
+        const gMode = tabBtn.dataset.gmode;
+        if (gMode === "simple" && typeof isSimpleUi === "function" && !isSimpleUi()) {
+          data.settings.uiSimpleMode = true;
+          saveData();
+          activeTab = targetTab;
+          render0();
+          tryCall(() => refreshStudioHeader(), null);
+        }
+        box.remove();
+        startTour(targetTab, gMode === "pro");
+        return;
+      }
+      const g = e.target.closest("button[data-g]")?.dataset?.g;
+      if (!g) return;
+      if (g === "reset-all") {
+        data.guidedV2 = {};
+        data.settings.autoGuideOn = true;
+        saveData();
+        box.remove();
+        toast("已开启全部页面的实景框选教学", "success");
+        startTour(activeTab);
+      } else if (g === "replay") {
+        box.remove();
+        startTour(activeTab);
+      } else if (g === "close") {
+        box.remove();
+      }
+    });
+  };
+
+  // -------- 9. 动作路由、草稿同步与生命周期清理 --------
+  const _syncDrafts205 = syncCurrentTabDrafts;
+  syncCurrentTabDrafts = function () {
+    _syncDrafts205();
+    if (!modalNode) return;
+    if (activeTab === "story") {
+      if (q("#pd-vec-query")) vecSearchTestQuery = q("#pd-vec-query").value;
+      if (F("vecMem")) ACTIONS["pd-vec-sync-dom"]?.();
+      if (F("fore")) tryCall(() => syncForeFromDom(), null);
+      if (q("#pd-mempr-on")) data.settings.memPresetMountOn = q("#pd-mempr-on").checked;
+      if (q("#pd-mempr-name")) data.settings.memPresetName = q("#pd-mempr-name").value || "__active__";
+      if (q("#pd-mempr-mode")) data.settings.memPresetEntryMode = q("#pd-mempr-mode").value || "selected";
+      if (q("#pd-mempr-pos")) data.settings.memPresetPosition = q("#pd-mempr-pos").value || "before";
+      if (q("#pd-mempr-params")) data.settings.memPresetUseParams = q("#pd-mempr-params").checked;
+    }
+  };
+
+  Object.assign(ACTIONS, {
+    "pd-hl-add"() {
+      syncForeFromDom();
+      const st = chatState();
+      const curFl = Math.max(0, tryCall(() => getLastMessageId(), Math.max(0, lastAssistantId())));
+      ensureHiddenLines(st).unshift({
+        id: "hl_" + uid(),
+        text: "",
+        guide: "",
+        mode: "floors",
+        plantFloor: curFl,
+        targetFloors: 10,
+        targetDays: 3,
+        elapsedDays: 0,
+        plantClock: st.storyClock || "",
+        subtleHint: false,
+        status: "buried",
+        unfoldedFloor: null,
+        unfoldedClock: ""
+      });
+      saveData();
+      renderTab();
+      setTimeout(() => q(".pd-hl-tx")?.focus?.(), 25);
+    },
+    "pd-hl-toggle"(hlId) {
+      syncForeFromDom();
+      const hl = ensureHiddenLines().find(x => x.id === hlId);
+      if (!hl) return;
+      if (hl.status === "unfolded") {
+        hl.status = "buried";
+        hl.unfoldedFloor = null;
+        hl.unfoldedClock = "";
+      } else {
+        hl.status = hl.status === "paused" ? "buried" : "paused";
+      }
+      saveData();
+      renderTab();
+    },
+    "pd-hl-arm"(hlId) {
+      syncForeFromDom();
+      const hl = ensureHiddenLines().find(x => x.id === hlId);
+      if (!hl) return;
+      if (!String(hl.text || "").trim()) return toast("请先填写暗线剧情内容", "warning");
+      hl.status = hl.status === "armed" ? "buried" : "armed";
+      saveData();
+      renderTab();
+      toast(hl.status === "armed" ? "已设为下一轮立即自动展开" : "已恢复按原定条件倒计时", "success");
+    },
+    "pd-hl-replant"(hlId) {
+      syncForeFromDom();
+      const st = chatState();
+      const hl = ensureHiddenLines(st).find(x => x.id === hlId);
+      if (!hl) return;
+      hl.plantFloor = Math.max(0, tryCall(() => getLastMessageId(), Math.max(0, lastAssistantId())));
+      hl.plantClock = st.storyClock || "";
+      hl.elapsedDays = 0;
+      hl.status = "buried";
+      hl.unfoldedFloor = null;
+      hl.unfoldedClock = "";
+      delete hl._firingFloor;
+      saveData();
+      renderTab();
+      toast("已从当前楼层重新开始埋设倒计时", "success");
+    },
+    "pd-hl-daystep"(composite) {
+      syncForeFromDom();
+      const [hlId, stepStr] = String(composite || "").split(":");
+      const hl = ensureHiddenLines().find(x => x.id === hlId);
+      if (!hl) return;
+      const step = Number(stepStr) || 0;
+      hl.elapsedDays = Math.max(0, Number(((Number(hl.elapsedDays) || 0) + step).toFixed(2)));
+      saveData();
+      renderTab();
+    },
+    "pd-hl-del"(hlId) {
+      syncForeFromDom();
+      const st = chatState();
+      st.hiddenLines = ensureHiddenLines(st).filter(x => x.id !== hlId);
+      saveData();
+      renderTab();
+    },
+    "pd-fore-save"() {
+      syncForeFromDom();
+      saveData();
+      renderTab();
+      toast("伏笔与暗线已保存", "success");
+    },
+    "pd-sub-settings"(sub) {
+      syncCurrentTabDrafts();
+      settingsSubTab = ["proof", "api", "theme"].includes(sub) ? sub : "proof";
+      renderTab();
+    },
+    "pd-jump-mod"(dest) {
+      syncCurrentTabDrafts();
+      let [tabKey, subKey] = String(dest || "").split(":");
+      if (tabKey === "settings" && subKey === "vec") { tabKey = "story"; subKey = "mem"; }
+      if (!tabKey || !VIEWS[tabKey]) return;
+      if (isSimpleUi() && !SIMPLE_TABS.some(t => t[0] === tabKey)) {
+        data.settings.uiSimpleMode = false;
+        saveData();
+      }
+      activeTab = tabKey;
+      if (tabKey === "story" && subKey) storySubTab = subKey;
+      else if (tabKey === "check" && subKey) checkSubTab = subKey;
+      else if (tabKey === "settings" && subKey) settingsSubTab = ["proof", "api", "theme"].includes(subKey) ? subKey : "proof";
+      renderTab();
+    },
+    "pd-mem-scheme"(schemeKey) {
+      syncCurrentTabDrafts();
+      switchMainMemorySection(schemeKey);
+      renderTab();
+      const cur = getMainMemScheme();
+      const combo = F("vecMem") ? " + 向量记忆" : "";
+      toast(`已切换至「${cur === "ledger" ? "四维叙事账本" : "摘要导入世界书"}${combo}」`, "success");
+    },
+    "pd-vec-sync"() {
+      ACTIONS["pd-vec-sync-dom"]?.();
+      saveData();
+      enqueue("同步向量记忆库", async () => {
+        await syncVectorMemoryIndex(false, false);
+        if (modalNode && activeTab === "story") renderTab();
+      });
+    },
+    "pd-vec-rebuild"() {
+      ACTIONS["pd-vec-sync-dom"]?.();
+      saveData();
+      enqueue("全量重建向量库", async () => {
+        await syncVectorMemoryIndex(true, false);
+        if (modalNode && activeTab === "story") renderTab();
+      });
+    },
+    "pd-vec-test"() {
+      const qVal = (q("#pd-vec-query")?.value || "").trim();
+      vecSearchTestQuery = qVal;
+      if (!qVal) return toast("请先输入要测试搜索的剧情句子或关键词", "warning");
+      ACTIONS["pd-vec-sync-dom"]?.();
+      saveData();
+      enqueue("向量全链路检索测试", async () => {
+        vecSearchTestDiag = await searchVectorMemoryPipelineAsync(qVal, Infinity, true);
+        if (modalNode && activeTab === "story") renderTab();
+        toast(`搜索完成：找到 ${vecSearchTestDiag?.hits?.length || 0} 条相关记忆`, "info");
+      });
+    },
+    "pd-mempr-refresh"() {
+      syncCurrentTabDrafts();
+      refreshMemPresetSnapshot(true);
+      renderTab();
+      toast(`已刷新酒馆预设列表（共识别 ${memPresetState.presetNames.length} 套预设）`, "success");
+    },
+    "pd-mempr-pickmem"() {
+      const snap = refreshMemPresetSnapshot(false);
+      data.settings.memPresetEntryIds = snap.entries.filter(e => e.isMemLike).map(e => e.id);
+      saveData(); renderTab();
+    },
+    "pd-mempr-pickon"() {
+      const snap = refreshMemPresetSnapshot(false);
+      data.settings.memPresetEntryIds = snap.entries.filter(e => e.isEnabled).map(e => e.id);
+      saveData(); renderTab();
+    },
+    "pd-mempr-picknone"() {
+      data.settings.memPresetEntryIds = [];
+      saveData(); renderTab();
+    },
+    "pd-mempr-mount-slot"() { toggleMemorySlotInActivePreset(true); },
+    "pd-mempr-unmount-slot"() { toggleMemorySlotInActivePreset(false); }
+  });
+
+  const _openStudio205 = openStudio;
+  openStudio = function () {
+    _openStudio205();
+    if (!modalNode) return;
+    modalNode.addEventListener("change", e => {
+      const el = e.target;
+      if (!el) return;
+      if (el.classList?.contains("pd-hl-mode")) {
+        syncForeFromDom();
+        saveData();
+        renderTab();
+        return;
+      }
+      if (el.classList?.contains("pd-hl-tx") || el.classList?.contains("pd-hl-gd") || el.classList?.contains("pd-hl-tfl") || el.classList?.contains("pd-hl-tdy") || el.classList?.contains("pd-hl-edy") || el.classList?.contains("pd-hl-hint")) {
+        syncForeFromDom();
+        saveData();
+        if (el.classList.contains("pd-hl-tfl") || el.classList.contains("pd-hl-tdy") || el.classList.contains("pd-hl-edy")) renderTab();
+        return;
+      }
+      if (el.dataset?.k === "vecMem" && el.checked) {
+        data.settings.vecGenInjectOn = true;
+        saveData();
+        renderTab();
+        return;
+      }
+      if (el.id === "pd-mempr-on") {
+        data.settings.memPresetMountOn = el.checked;
+        if (el.checked) refreshMemPresetSnapshot(true);
+        saveData(); renderTab();
+      } else if (el.id === "pd-mempr-name") {
+        data.settings.memPresetName = el.value || "__active__";
+        data.settings.memPresetEntryIds = [];
+        refreshMemPresetSnapshot(true);
+        saveData(); renderTab();
+      } else if (el.id === "pd-mempr-mode") {
+        data.settings.memPresetEntryMode = el.value || "selected";
+        saveData(); renderTab();
+      } else if (el.id === "pd-mempr-pos") {
+        data.settings.memPresetPosition = el.value || "before";
+        saveData();
+      } else if (el.id === "pd-mempr-params") {
+        data.settings.memPresetUseParams = el.checked;
+        saveData();
+      } else if (el.classList?.contains("pd-mempr-chk")) {
+        const id = el.dataset.id;
+        if (id) {
+          const set = new Set(data.settings.memPresetEntryIds || []);
+          if (el.checked) set.add(id); else set.delete(id);
+          data.settings.memPresetEntryIds = [...set];
+          saveData(); renderTab();
+        }
+      }
+    }, true);
+  };
+
+  const _refreshHeader205 = refreshStudioHeader;
+  refreshStudioHeader = function () {
+    _refreshHeader205();
+    if (!modalNode) return;
+    const verEl = modalNode.querySelector(".pd-head-tag.is-ver");
+    if (verEl) verEl.textContent = `版本 ${PD_VER_205}`;
+  };
+
+  const _cleanup205 = cleanupPdInstance;
+  cleanupPdInstance = function () {
+    try {
+      UI_DOC.removeEventListener("selectionchange", showSelPopZeroDelay, true);
+      UI_DOC.removeEventListener("contextmenu", showSelPopZeroDelay, true);
+      UI_DOC.removeEventListener("touchend", showSelPopZeroDelay, true);
+      UI_DOC.removeEventListener("mouseup", showSelPopZeroDelay, true);
+      UI_DOC.getElementById("pd-v205-host-css")?.remove();
+      if (typeof uninjectPrompts === "function") uninjectPrompts(["pd-hidden-lines"]);
+    } catch {}
+    return _cleanup205();
+  };
+  HOST_WIN.__pdCleanup = cleanupPdInstance;
+
+  const syncExtDrawerVer = () => {
+    const extDrawerTitle = UI_DOC.querySelector("#pd-ext-settings-drawer .inline-drawer-header b");
+    if (extDrawerTitle) extDrawerTitle.textContent = `Plot detector (v${PD_VER_205})`;
+  };
+  syncExtDrawerVer();
+  setTimeout(syncExtDrawerVer, 1200);
+  setTimeout(syncExtDrawerVer, 3000);
+
+  syncXiaoyiPreGenInjection();
+  if (typeof pdLog === "function") pdLog("ok", "系统就绪", `Plot detector v${PD_VER_205} 已启用`);
 })();
 })();
