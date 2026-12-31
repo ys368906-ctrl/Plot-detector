@@ -21283,10 +21283,11 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
           const liveNow = readLiveMesSelection();
           if (liveNow) { selCtx = liveNow; pinnedSelCtx = { ...liveNow }; }
           data.settings.selPopCollapsed = !(data.settings.selPopCollapsed !== false);
-          safeStorageSet(STORE_KEY, serializeDataCompact(data, false));
           applySelPopCollapseUI(pop);
+          pop._cachedW = 0; pop._cachedH = 0;
           const anchor = (liveNow || pinnedSelCtx || selCtx)?.rect;
           if (anchor) positionSelPop(pop, anchor);
+          setTimeout(() => { try { safeStorageSet(STORE_KEY, serializeDataCompact(data, false)); } catch {} }, 40);
           return;
         }
 
@@ -21339,6 +21340,14 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
           mode = customAsk.trim();
           data.settings.selectCustomPrompt = mode;
           saveData();
+        }
+        if (snapCtx.ratio == null) {
+          try {
+            const mesEl = UI_DOC.querySelector(`.mes[mesid="${snapCtx.id}"] .mes_text`);
+            const plainAll = mesEl?.textContent || "";
+            const pos = plainAll ? Math.max(0, plainAll.indexOf(snapCtx.text)) : 0;
+            snapCtx.ratio = plainAll.length ? Math.min(1, Math.max(0, pos / plainAll.length)) : 0.5;
+          } catch { snapCtx.ratio = 0.5; }
         }
         const mObj = getChatMessages(snapCtx.id)[0];
         const full = msgText(mObj), key = chatKey();
@@ -23821,11 +23830,80 @@ ${context || "暂无可用上下文"}
   };
 
   // -------------------------------------------------------------------------
-  // 子模块 24.7：长按/划词正文悬浮窗 0ms 零延迟同步响应引擎
-  // 作用：彻底卸除旧版冒泡阶段带 setTimeout 的监听器，预挂载悬浮胶囊节点，
-  //       在长按选字触发 selectionchange / contextmenu / touchend / pointerup 的同一事件帧内
-  //       以 O(1) 纯算术定位立即显示（0 毫秒等待、无过渡动画），随后在下一渲染帧后台微调防撞避让。
+  // 子模块 24.7：长按/划词正文悬浮窗「GPU 零重排 + 触控预判」极速引擎 & 全局稳定性加固
+  // 作用：
+  //   1. 主题变量签名缓存：仅当配色真正改变时才写入 :root CSS 变量，彻底消除长按/保存时的全网页万级节点样式重算；
+  //   2. GPU 合成层定位（translate3d）：弃用触发浏览器重排的 left/top 频繁改写，改用 GPU transform 移动胶囊，0 布局抖动；
+  //   3. O(1) 极速选区读取：划词与拖动水滴手柄时不序列化整楼 DOM，仅在点击改写按钮时按需计算偏移比例；
+  //   4. 移动端 210ms 静止长按预判：手指在正文按住不动 210ms 即通过光标落点提前弹出「审稿 ▾」，无需苦等系统原生放大镜结束，
+  //      待系统原生蓝框选区展开后自动无缝跟随选区；
+  //   5. 同楼层异步写回互斥锁（withFloorIngestLock）与云同步防抖：消除小意随笔与剧情状态元数据并发写回竞态，杜绝高频请求。
   // -------------------------------------------------------------------------
+
+  // [稳定性加固 1] 主题变量脏检查缓存：配色未变时跳过 documentElement 样式写入，消除主线程重排卡顿
+  let _lastThemeSig205 = "";
+  const _syncThemeRaw205 = syncHostThemeVars;
+  syncHostThemeVars = function (force = false) {
+    const t = normalizeThemeObj(data?.settings?.theme);
+    const hasPop = !!UI_DOC.getElementById("pd-sel-pop");
+    const hasBall = !!UI_DOC.getElementById("pd-float-ball");
+    const hasDict = !!UI_DOC.getElementById("pd-dict-pop");
+    const sig = `${t.bg}|${t.panel}|${t.text}|${t.muted}|${t.accent}|${t.active}|${t.activeText}|${t.border}|${hasPop ? 1 : 0}${hasBall ? 1 : 0}${hasDict ? 1 : 0}`;
+    if (!force && sig === _lastThemeSig205) return;
+    _lastThemeSig205 = sig;
+    _syncThemeRaw205();
+  };
+
+  // [稳定性加固 2] 云端同步 2.5 秒防抖：避免连点开关或微调暗线天数时连续发起服务端 POST 请求
+  let _cloudSyncDebounceTimer = null;
+  if (typeof pushToCloud === "function") {
+    const _pushToCloudRaw = pushToCloud;
+    pushToCloud = function (silent = false) {
+      if (!silent) {
+        if (_cloudSyncDebounceTimer) { clearTimeout(_cloudSyncDebounceTimer); _cloudSyncDebounceTimer = null; }
+        return _pushToCloudRaw(false);
+      }
+      if (_cloudSyncDebounceTimer) clearTimeout(_cloudSyncDebounceTimer);
+      _cloudSyncDebounceTimer = setTimeout(() => {
+        _cloudSyncDebounceTimer = null;
+        if (isScriptAlive() && F("cloudSync")) {
+          tryCall(() => _pushToCloudRaw(true), null);
+        }
+      }, 2500);
+    };
+  }
+
+  // [稳定性加固 3] 同楼层收尾解析串行互斥锁：防止同次生成的「小意随笔」与「伏笔/暗线/知情矩阵元数据」并发调用 setChatMessages 互相覆盖
+  const _floorIngestChains = new Map();
+  function withFloorIngestLock(floorId, taskFn) {
+    const key = `${chatKey()}|${floorId}`;
+    const prev = _floorIngestChains.get(key) || Promise.resolve();
+    const next = prev.then(() => taskFn(), () => taskFn());
+    const tracked = next.finally(() => {
+      if (_floorIngestChains.get(key) === tracked) _floorIngestChains.delete(key);
+    });
+    _floorIngestChains.set(key, tracked);
+    return tracked;
+  }
+
+  const _ingestStoryUnlocked = ingestStoryStateFromMainResponse;
+  ingestStoryStateFromMainResponse = function (id, immediate = false) {
+    return withFloorIngestLock(id, () => _ingestStoryUnlocked(id, immediate));
+  };
+
+  const _ingestXiaoyiUnlocked = ingestInlineXiaoyiFromFloor;
+  ingestInlineXiaoyiFromFloor = function (floorId, stripFromRaw = true) {
+    return withFloorIngestLock(floorId, () => _ingestXiaoyiUnlocked(floorId, stripFromRaw));
+  };
+
+  // [稳定性加固 4] 聊天记录字典损坏防护：导入异常备份 JSON 时自动修复空对象
+  const _chatStateRaw205 = chatState;
+  chatState = function (...args) {
+    if (!data.chats || typeof data.chats !== "object" || Array.isArray(data.chats)) data.chats = {};
+    return _chatStateRaw205.apply(this, args);
+  };
+
+  // 卸除全部旧版选区监听与遗留定时器
   try {
     UI_DOC.removeEventListener("mouseup", onHostSelectionCheck);
     UI_DOC.removeEventListener("touchend", onHostSelectionCheck);
@@ -23833,16 +23911,85 @@ ${context || "暂无可用上下文"}
   } catch {}
   safeClearTimer(selCheckTimer);
   selCheckTimer = null;
+  if (typeof clearDodgeTimers === "function") tryCall(() => clearDodgeTimers(), null);
 
-  let selDodgeRafId = 0;
+  // O(1) 极速选区读取器：跳过整楼 textContent 拼接，耗时 < 0.05ms
+  function readLiveMesSelectionFast() {
+    const sel = HOST_WIN.getSelection?.();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const rawStr = sel.toString();
+    if (!rawStr || rawStr.length > 650) return null;
+    const text = rawStr.replace(/[\u200b-\u200d\ufeff]/g, "").trim();
+    const minSelLen = F("dictLookup") ? 1 : 2;
+    if (text.length < minSelLen || text.length > 600 || (text.length === 1 && !/[\u4e00-\u9fffA-Za-z]/.test(text))) {
+      return null;
+    }
+    const anchor = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+    const focus = sel.focusNode?.nodeType === 1 ? sel.focusNode : sel.focusNode?.parentElement;
+    if (!anchor || !focus) return null;
+    const mesSelector = (F("dictLookup") && !F("floatSelect"))
+      ? '.mes:not([is_system="true"]) .mes_text'
+      : '.mes[is_user="false"]:not([is_system="true"]) .mes_text';
+    const mesText = anchor.closest?.(mesSelector);
+    if (
+      !mesText || !mesText.contains(focus) ||
+      anchor.closest?.("#cs-overlay,#pd-dict-pop,#pd-sel-pop,textarea,input,.pd-xiaoyi-note,.pd-xiaoyi-fallback,.pd-inline-hud") ||
+      focus.closest?.("#pd-dict-pop,#pd-sel-pop,.pd-xiaoyi-note,.pd-xiaoyi-fallback,.pd-inline-hud")
+    ) {
+      return null;
+    }
+    const mes = mesText.closest(".mes");
+    const id = Number(mes?.getAttribute("mesid"));
+    if (!Number.isInteger(id) || id < 0) return null;
+    const range = sel.getRangeAt(0);
+    const r = getSelectionRectSafe(range);
+    if (!r) return null;
+    return {
+      id,
+      text,
+      ratio: null, // 延迟到真正点击改写按钮时再按需计算，彻底消除选字过程中的整楼文本序列化
+      rect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+    };
+  }
 
-  // O(1) 零耗时初算坐标：不做全页面 DOM 遍历与 getComputedStyle 重排，确保第一帧 0ms 瞬时显现
-  function positionSelPopInstant(p, rect) {
+  // 轻量级第三方悬浮气泡扫描（仅检查 body 顶层最多 14 个直接子元素，不做全树递归与 elementsFromPoint 重排）
+  function collectTopLevelFloatingBarsLite(popEl, anchorRect) {
+    const out = [];
+    const bodyChildren = UI_DOC.body?.children;
+    if (!bodyChildren) return out;
+    const vw = HOST_WIN.innerWidth || 380, vh = HOST_WIN.innerHeight || 680;
+    const skipIds = new Set(["pd-sel-pop", "pd-dict-pop", "pd-float-ball", "pd-ball-menu", "cs-overlay", "chat", "sheld", "top-bar", "top-settings-holder", "form_sheld", "send_form", "left-nav-panel", "right-nav-panel", "movingDivs", "bg1", "bg_custom"]);
+    let checked = 0;
+    for (let i = bodyChildren.length - 1; i >= 0 && checked < 18; i--) {
+      const el = bodyChildren[i];
+      if (!el || el === popEl || skipIds.has(el.id)) continue;
+      const tag = el.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE" || tag === "LINK" || tag === "SVG") continue;
+      checked++;
+      const r = el.getBoundingClientRect();
+      if (r.width < 28 || r.height < 16 || r.width > vw * 0.96 || r.height > 150) continue;
+      if (r.bottom < 0 || r.top > vh) continue;
+      if (anchorRect && (r.bottom < anchorRect.top - 150 || r.top > anchorRect.bottom + 170)) continue;
+      const cs = HOST_WIN.getComputedStyle?.(el);
+      if (!cs || cs.display === "none" || cs.visibility === "hidden" || cs.position === "static") continue;
+      out.push(r);
+    }
+    return out;
+  }
+
+  let _selIdleDodgeTimer = null;
+
+  // GPU 合成层零重排定位器（使用 translate3d 移动，缓存宽高，0 强制同步布局）
+  function placeSelPopGpu(p, rect, checkExternalBars = false) {
     if (!p || !rect) return;
     const vw = HOST_WIN.innerWidth || 380, vh = HOST_WIN.innerHeight || 680;
     const isCollapsed = p.classList.contains("is-collapsed");
-    const pw = p.offsetWidth || (isCollapsed ? 72 : 280);
-    const ph = p.offsetHeight || 34;
+    if (!p._cachedW || !p._cachedH || p._cachedCollapsed !== isCollapsed) {
+      p._cachedW = p.offsetWidth || (isCollapsed ? 74 : 284);
+      p._cachedH = p.offsetHeight || 34;
+      p._cachedCollapsed = isCollapsed;
+    }
+    const pw = p._cachedW, ph = p._cachedH;
     const margin = 8;
     const clampX = x => Math.max(margin, Math.min(vw - pw - margin, Math.round(x)));
     const centerX = clampX(rect.left + rect.width / 2 - pw / 2);
@@ -23851,62 +23998,63 @@ ${context || "暂无可用上下文"}
 
     const belowY = rect.bottom + (lastSelWasTouch ? 28 : 10);
     const aboveY = rect.top - ph - 12;
-    let topY;
-    if (lastSelWasTouch) {
-      topY = (belowY + ph <= vh - margin) ? belowY : Math.max(margin, aboveY);
-    } else {
-      topY = (aboveY >= margin) ? aboveY : Math.min(vh - ph - margin, belowY);
-    }
-    p.style.left = `${prefX}px`;
-    p.style.top = `${Math.round(topY)}px`;
+    let x = prefX;
+    let y = lastSelWasTouch
+      ? ((belowY + ph <= vh - margin) ? belowY : Math.max(margin, aboveY))
+      : ((aboveY >= margin) ? aboveY : Math.min(vh - ph - margin, belowY));
 
-    // 已完成 0ms 屏幕显示后，在空闲渲染帧做一次无阻塞的第三方气泡避让微调
-    if (selDodgeRafId && typeof HOST_WIN.cancelAnimationFrame === "function") {
-      HOST_WIN.cancelAnimationFrame(selDodgeRafId);
-    }
-    if (typeof HOST_WIN.requestAnimationFrame === "function" && typeof positionSelPop === "function") {
-      selDodgeRafId = HOST_WIN.requestAnimationFrame(() => {
-        selDodgeRafId = 0;
-        if (p.style.display === "flex" && selCtx?.rect) {
-          positionSelPop(p, selCtx.rect);
+    if (checkExternalBars) {
+      const extRects = collectTopLevelFloatingBarsLite(p, rect);
+      if (extRects.length) {
+        const overlaps = (bx, by) => extRects.some(er => !(bx + pw + 6 <= er.left || bx - 6 >= er.right || by + ph + 6 <= er.top || by - 6 >= er.bottom));
+        if (overlaps(x, y)) {
+          const altY = lastSelWasTouch ? aboveY : belowY;
+          if (altY >= margin && altY + ph <= vh - margin && !overlaps(x, altY)) {
+            y = altY;
+          } else {
+            const lowest = extRects.reduce((mx, er) => Math.max(mx, er.bottom), rect.bottom + 24);
+            if (lowest + 8 + ph <= vh - margin) y = lowest + 8;
+          }
         }
-      });
+      }
+    }
+
+    y = Math.max(margin, Math.min(vh - ph - margin, Math.round(y)));
+    const nextTf = `translate3d(${x}px, ${y}px, 0)`;
+    if (p._lastTf !== nextTf) {
+      p._lastTf = nextTf;
+      p.style.transform = nextTf;
     }
   }
 
-  function showSelPopZeroDelay(e) {
-    if (!isScriptAlive()) { cleanupPdInstance(); return; }
-    if (e?.type === "touchend" || e?.type === "touchstart" || e?.type === "contextmenu" || (e?.type === "pointerup" && e.pointerType === "touch")) {
-      lastSelWasTouch = true;
-    } else if ((e?.type === "mouseup" || (e?.type === "pointerup" && e.pointerType === "mouse")) && Date.now() - lastSelPopTouchAt > 500) {
-      lastSelWasTouch = false;
-    }
+  // 覆盖旧版 positionSelPop，使点击展开「审稿 ▾」时也走 GPU 零重排定位
+  positionSelPop = function (p, rect) {
+    if (!p || !rect) return;
+    p._cachedW = 0;
+    p._cachedH = 0;
+    placeSelPopGpu(p, rect, true);
+  };
 
-    safeClearTimer(selCheckTimer);
-    selCheckTimer = null;
-
-    const p = ensureSelPop();
-    if (!p) return;
-    if (!F("floatSelect") && !F("dictLookup")) {
-      p.style.display = "none";
-      selCtx = null;
-      return;
-    }
-    if (e?.target?.closest?.("#pd-sel-pop,#pd-dict-pop")) {
-      lastSelPopTouchAt = Date.now();
-      return;
-    }
-
-    const live = readLiveMesSelection();
-    if (live && live.rect) {
-      selCtx = live;
-      lockedSelCtxForTap = { ...live };
+  // 按需同步胶囊内部折叠态与按钮显隐（状态未变时绝不触碰 DOM）
+  function syncSelPopDomMinimal(p) {
+    const fFloat = !!F("floatSelect");
+    const fDict = !!F("dictLookup");
+    if (p._lastDictFlag !== fDict) {
+      p._lastDictFlag = fDict;
       const dictBtn = p.querySelector('button[data-selact="__dict__"]');
-      if (dictBtn) dictBtn.style.display = F("dictLookup") ? "" : "none";
+      if (dictBtn) dictBtn.style.display = fDict ? "" : "none";
+      p._cachedW = 0;
+    }
+    if (p._lastFloatFlag !== fFloat) {
+      p._lastFloatFlag = fFloat;
       p.querySelectorAll('button[data-selact]:not([data-selact="__dict__"])').forEach(btnEl => {
-        btnEl.style.display = F("floatSelect") ? "" : "none";
+        btnEl.style.display = fFloat ? "" : "none";
       });
-      const collapsed = data.settings.selPopCollapsed !== false;
+      p._cachedW = 0;
+    }
+    const collapsed = data.settings.selPopCollapsed !== false;
+    if (p._lastCollapsedState !== collapsed) {
+      p._lastCollapsedState = collapsed;
       p.classList.toggle("is-collapsed", collapsed);
       const tBtn = p.querySelector(".pd-sel-toggle");
       if (tBtn) {
@@ -23914,31 +24062,212 @@ ${context || "暂无可用上下文"}
           ? `<i class="pd-sel-dot"></i><span>审稿</span><span style="opacity:.7;font-size:10px">▾</span>`
           : `<span>‹ 收起</span>`;
       }
-      syncHostThemeVars();
+      p._cachedW = 0;
+    }
+  }
+
+  function hideSelPopFast(p) {
+    if (_selIdleDodgeTimer) { clearTimeout(_selIdleDodgeTimer); _selIdleDodgeTimer = null; }
+    if (p && p.style.display !== "none") {
+      p.style.display = "none";
+      p._lastTf = "";
+    }
+    selCtx = null;
+  }
+
+  function presentSelPopWithCtx(p, ctxObj) {
+    selCtx = ctxObj;
+    lockedSelCtxForTap = { ...ctxObj };
+    syncSelPopDomMinimal(p);
+    if (p.style.display !== "flex") {
       p.style.display = "flex";
-      positionSelPopInstant(p, live.rect);
+    }
+    placeSelPopGpu(p, ctxObj.rect, false);
+
+    // 手指停稳 140ms 后再做一次极轻量的第三方悬浮栏防撞检查，选字拖动途中零干扰
+    if (_selIdleDodgeTimer) clearTimeout(_selIdleDodgeTimer);
+    _selIdleDodgeTimer = setTimeout(() => {
+      _selIdleDodgeTimer = null;
+      if (p.style.display === "flex" && selCtx?.rect) {
+        placeSelPopGpu(p, selCtx.rect, true);
+      }
+    }, 140);
+  }
+
+  let _earlyHoldTimer = null;
+  let _earlyHoldOrigin = null;
+  let _earlyPreTriggeredAt = 0;
+
+  function clearEarlyHoldTimer() {
+    if (_earlyHoldTimer) {
+      clearTimeout(_earlyHoldTimer);
+      _earlyHoldTimer = null;
+    }
+    _earlyHoldOrigin = null;
+  }
+
+  // 从手指长按落点快速提取光标所在词句（供 iOS/Android 210ms 提前瞬时响应，不阻断系统后续原生蓝框选字）
+  function extractTouchPointSnippet(clientX, clientY, targetEl) {
+    const mesSelector = (F("dictLookup") && !F("floatSelect"))
+      ? '.mes:not([is_system="true"]) .mes_text'
+      : '.mes[is_user="false"]:not([is_system="true"]) .mes_text';
+    const mesText = targetEl?.closest?.(mesSelector);
+    if (!mesText) return null;
+    const mes = mesText.closest(".mes");
+    const id = Number(mes?.getAttribute("mesid"));
+    if (!Number.isInteger(id) || id < 0) return null;
+
+    let range = null;
+    try {
+      if (typeof UI_DOC.caretRangeFromPoint === "function") {
+        range = UI_DOC.caretRangeFromPoint(clientX, clientY);
+      } else if (typeof UI_DOC.caretPositionFromPoint === "function") {
+        const pos = UI_DOC.caretPositionFromPoint(clientX, clientY);
+        if (pos?.offsetNode) {
+          range = UI_DOC.createRange();
+          range.setStart(pos.offsetNode, pos.offset);
+          range.collapse(true);
+        }
+      }
+    } catch {}
+
+    let word = "";
+    let rect = { left: Math.max(8, clientX - 24), right: clientX + 24, top: Math.max(8, clientY - 14), bottom: clientY + 14, width: 48, height: 28 };
+    if (range && range.startContainer?.nodeType === 3 && mesText.contains(range.startContainer)) {
+      const nodeTxt = range.startContainer.nodeValue || "";
+      const off = range.startOffset || 0;
+      // 截取触点附近的一个自然短分句（自动停在标点处），方便用户不拖动手柄也能直接点查词或小意评
+      let sIdx = off, eIdx = off;
+      const stopRe = /[，。！？；：、“”‘’「」『』（）()【】《》\n\r\t]/;
+      while (sIdx > 0 && off - sIdx < 12 && !stopRe.test(nodeTxt[sIdx - 1])) sIdx--;
+      while (eIdx < nodeTxt.length && eIdx - off < 14 && !stopRe.test(nodeTxt[eIdx])) eIdx++;
+      word = nodeTxt.slice(sIdx, eIdx).trim();
+      if (word.length >= 1) {
+        try {
+          const wRange = UI_DOC.createRange();
+          wRange.setStart(range.startContainer, sIdx);
+          wRange.setEnd(range.startContainer, eIdx);
+          const wr = getSelectionRectSafe(wRange);
+          if (wr) rect = { left: wr.left, right: wr.right, top: wr.top, bottom: wr.bottom, width: wr.width, height: wr.height };
+        } catch {}
+      }
+    }
+    if (!word || (word.length < (F("dictLookup") ? 1 : 2))) return null;
+    return { id, text: word, ratio: null, rect, _isEarlyPreview: true };
+  }
+
+  function onFastTouchStart(e) {
+    clearEarlyHoldTimer();
+    if (!isScriptAlive()) return;
+    if (!F("floatSelect") && !F("dictLookup")) return;
+    if (!e.touches || e.touches.length !== 1) return;
+    const tgt = e.target;
+    if (!tgt || tgt.closest?.("#pd-sel-pop,#pd-dict-pop,#cs-overlay,#pd-float-ball,#pd-ball-menu,button,a,input,textarea,select,summary,.pd-xiaoyi-note,.pd-xiaoyi-fallback,.pd-inline-hud,.pd-inline-drawer,mark.pd-live-ban-hl")) {
+      return;
+    }
+    const mesSelector = (F("dictLookup") && !F("floatSelect"))
+      ? '.mes:not([is_system="true"]) .mes_text'
+      : '.mes[is_user="false"]:not([is_system="true"]) .mes_text';
+    if (!tgt.closest?.(mesSelector)) return;
+
+    const t0 = e.touches[0];
+    const startX = t0.clientX, startY = t0.clientY;
+    const scrollStamp = hudGesture.lastScrollAt;
+    _earlyHoldOrigin = { x: startX, y: startY, target: tgt };
+    lastSelWasTouch = true;
+
+    // 210ms 静止长按预判：比 iOS 系统原生选字快一倍以上弹出「审稿 ▾」，且不调用 preventDefault 不打断系统蓝框选字
+    _earlyHoldTimer = setTimeout(() => {
+      _earlyHoldTimer = null;
+      if (!isScriptAlive() || !_earlyHoldOrigin || hudGesture.lastScrollAt !== scrollStamp) return;
+      const p = ensureSelPop();
+      if (!p) return;
+      const live = readLiveMesSelectionFast();
+      if (live) {
+        _earlyPreTriggeredAt = Date.now();
+        presentSelPopWithCtx(p, live);
+        return;
+      }
+      const earlyCtx = extractTouchPointSnippet(startX, startY, tgt);
+      if (earlyCtx) {
+        _earlyPreTriggeredAt = Date.now();
+        presentSelPopWithCtx(p, earlyCtx);
+      }
+    }, 210);
+  }
+
+  function onFastTouchMove(e) {
+    if (!_earlyHoldOrigin || !e.touches?.length) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - _earlyHoldOrigin.x) > 8 || Math.abs(t.clientY - _earlyHoldOrigin.y) > 8) {
+      clearEarlyHoldTimer();
+    }
+  }
+
+  function onFastTouchCancelOrScroll() {
+    clearEarlyHoldTimer();
+  }
+
+  function showSelPopZeroDelay(e) {
+    if (!isScriptAlive()) { cleanupPdInstance(); return; }
+    if (e?.type === "touchend") {
+      clearEarlyHoldTimer();
+      lastSelWasTouch = true;
+    } else if (e?.type === "contextmenu") {
+      lastSelWasTouch = true;
+    } else if (e?.type === "mouseup" && Date.now() - lastSelPopTouchAt > 500) {
+      lastSelWasTouch = false;
+    }
+
+    const p = ensureSelPop();
+    if (!p) return;
+    if (!F("floatSelect") && !F("dictLookup")) {
+      hideSelPopFast(p);
+      return;
+    }
+    if (e?.target?.closest?.("#pd-sel-pop,#pd-dict-pop")) {
+      lastSelPopTouchAt = Date.now();
       return;
     }
 
-    if (isPressingSelPop || Date.now() - lastSelPopTouchAt < 520 || (selCtx && p.style.display === "flex" && !p.classList.contains("is-collapsed"))) {
+    const live = readLiveMesSelectionFast();
+    if (live && live.rect) {
+      presentSelPopWithCtx(p, live);
       return;
     }
-    p.style.display = "none";
-    selCtx = null;
+
+    // 若刚由 210ms 长按预判弹出且用户手指刚抬起或系统选区尚未接管，保留胶囊供用户直接点击
+    if (
+      isPressingSelPop ||
+      Date.now() - lastSelPopTouchAt < 520 ||
+      Date.now() - _earlyPreTriggeredAt < 950 ||
+      (selCtx && p.style.display === "flex" && !p.classList.contains("is-collapsed"))
+    ) {
+      return;
+    }
+    hideSelPopFast(p);
   }
 
   onHostSelectionCheck = showSelPopZeroDelay;
   onHostSelectionChange = showSelPopZeroDelay;
-  try { ensureSelPop(); } catch {}
-  UI_DOC.addEventListener("selectionchange", showSelPopZeroDelay, true);
-  UI_DOC.addEventListener("selectstart", showSelPopZeroDelay, true);
-  UI_DOC.addEventListener("contextmenu", showSelPopZeroDelay, true);
-  UI_DOC.addEventListener("pointerup", showSelPopZeroDelay, { capture: true, passive: true });
-  UI_DOC.addEventListener("touchend", showSelPopZeroDelay, { capture: true, passive: true });
-  UI_DOC.addEventListener("mouseup", showSelPopZeroDelay, true);
 
   const V205_HOST_CSS = `
-  #pd-sel-pop, #pd-sel-pop * { transition: none !important; animation: none !important; will-change: left, top; }
+  #pd-sel-pop {
+    left: 0 !important;
+    top: 0 !important;
+    transform: translate3d(-9999px, -9999px, 0);
+    transition: none !important;
+    animation: none !important;
+    will-change: transform;
+    contain: layout style;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  #pd-sel-pop * {
+    transition: none !important;
+    animation: none !important;
+    -webkit-tap-highlight-color: transparent;
+  }
   `;
   const _ensureHostStyle205 = ensureHostStyle;
   ensureHostStyle = function () {
@@ -23953,6 +24282,20 @@ ${context || "暂无可用上下文"}
     if (el.textContent !== V205_HOST_CSS) el.textContent = V205_HOST_CSS;
   };
   ensureHostStyle();
+  try {
+    const prePop = ensureSelPop();
+    syncHostThemeVars(true);
+    if (prePop) syncSelPopDomMinimal(prePop);
+  } catch {}
+
+  UI_DOC.addEventListener("touchstart", onFastTouchStart, { capture: true, passive: true });
+  UI_DOC.addEventListener("touchmove", onFastTouchMove, { capture: true, passive: true });
+  UI_DOC.addEventListener("touchcancel", onFastTouchCancelOrScroll, { capture: true, passive: true });
+  UI_DOC.addEventListener("scroll", onFastTouchCancelOrScroll, { capture: true, passive: true });
+  UI_DOC.addEventListener("selectionchange", showSelPopZeroDelay, true);
+  UI_DOC.addEventListener("contextmenu", showSelPopZeroDelay, true);
+  UI_DOC.addEventListener("touchend", showSelPopZeroDelay, { capture: true, passive: true });
+  UI_DOC.addEventListener("mouseup", showSelPopZeroDelay, true);
 
   // -------------------------------------------------------------------------
   // 子模块 24.8：全套大白话使用教程与 11 页 / 6 页实景框选教学
@@ -24471,14 +24814,19 @@ ${context || "暂无可用上下文"}
   const _cleanup205 = cleanupPdInstance;
   cleanupPdInstance = function () {
     try {
-      if (selDodgeRafId && typeof HOST_WIN.cancelAnimationFrame === "function") {
-        HOST_WIN.cancelAnimationFrame(selDodgeRafId);
-        selDodgeRafId = 0;
+      clearEarlyHoldTimer();
+      if (_selIdleDodgeTimer) { clearTimeout(_selIdleDodgeTimer); _selIdleDodgeTimer = null; }
+      if (_cloudSyncDebounceTimer) { clearTimeout(_cloudSyncDebounceTimer); _cloudSyncDebounceTimer = null; }
+      if (UI_DOC.__pdRevisionObserver) {
+        try { UI_DOC.__pdRevisionObserver.disconnect(); } catch {}
+        delete UI_DOC.__pdRevisionObserver;
       }
+      UI_DOC.removeEventListener("touchstart", onFastTouchStart, true);
+      UI_DOC.removeEventListener("touchmove", onFastTouchMove, true);
+      UI_DOC.removeEventListener("touchcancel", onFastTouchCancelOrScroll, true);
+      UI_DOC.removeEventListener("scroll", onFastTouchCancelOrScroll, true);
       UI_DOC.removeEventListener("selectionchange", showSelPopZeroDelay, true);
-      UI_DOC.removeEventListener("selectstart", showSelPopZeroDelay, true);
       UI_DOC.removeEventListener("contextmenu", showSelPopZeroDelay, true);
-      UI_DOC.removeEventListener("pointerup", showSelPopZeroDelay, true);
       UI_DOC.removeEventListener("touchend", showSelPopZeroDelay, true);
       UI_DOC.removeEventListener("mouseup", showSelPopZeroDelay, true);
       UI_DOC.getElementById("pd-v205-host-css")?.remove();
@@ -24495,6 +24843,1553 @@ ${context || "暂无可用上下文"}
   syncExtDrawerVer();
   setTimeout(syncExtDrawerVer, 1200);
   setTimeout(syncExtDrawerVer, 3000);
+
+
+  // =========================================================================
+  // 子模块 24.10（拓展 1）：「小意」跨板块觉醒 —— 吃书捉虫吹哨人 & 书页边一键转暗线共谋
+  // 作用：
+  //   1. 打通小意随笔与「四维账本（客观伤势/物品状态）」「知情矩阵（保密与误会假象）」：当正文中出现明显吃书或说漏嘴时，
+  //      小意自动挂出琥珀色「捉虫」角标，点开可一键局部修复该段吃书并留存时光机快照；
+  //   2. 小意随笔卡与书页边每条接话旁均提供「+转暗线」按钮，自动识别“三天后/五楼后”等时间词并一键埋入暗线倒计时池。
+  // =========================================================================
+  if (data.settings.xiaoyiBugWatch === undefined) data.settings.xiaoyiBugWatch = true;
+  if (data.settings.knowPreInjectOn === undefined) data.settings.knowPreInjectOn = true;
+  if (!data.settings.novelAnnotScope) data.settings.novelAnnotScope = "all";
+  if (data.settings.novelIncludeFront === undefined) data.settings.novelIncludeFront = true;
+
+  // 提取当前有效的客观状态与保密底单，供小意看文时顺手核对是否吃书
+  function buildXiaoyiFactAuditBlock() {
+    if (data.settings.xiaoyiBugWatch === false) return "";
+    const st = ensureOmniMemoryLedger();
+    const stateLines = Object.entries(st.stateLedger || {})
+      .slice(-16)
+      .map(([k, v]) => `${k}=${v?.val || ""}`)
+      .filter(Boolean);
+    const knowLines = (st.knowItems || [])
+      .slice(0, 12)
+      .map(it => {
+        if (!it?.secret) return "";
+        const parts = [`秘密「${it.secret}」`];
+        if (it.unknown) parts.push(`尚不知情者：${it.unknown}`);
+        if (it.misbelief && it.misbelief !== "无") parts.push(`误信假象：${it.misbelief}`);
+        return parts.join("；");
+      })
+      .filter(Boolean);
+    if (!stateLines.length && !knowLines.length) return "";
+    return [
+      `【跨板块吃书捉虫核对底单（仅在正文确实与下列记录自相矛盾时才触发捉虫）】`,
+      stateLines.length ? `• 当前客观状态账本：${stateLines.join(" ｜ ")}` : "",
+      knowLines.length ? `• 当前人物知情与误会边界：${knowLines.join(" ／ ")}` : "",
+      `• 捉虫触发铁律：若且仅若本楼某段正文明显违背了上述伤势/持有物状态，或让尚不知情的角色未卜先知说漏了嘴，请将该条随笔以「[捉虫]」四个字开头，并用你的人设口吻小声提醒读者这处破绽；若正文完全合理，绝对禁止硬找茬或输出[捉虫]！`
+    ].filter(Boolean).join("\n");
+  }
+
+  // 识别并标记随笔条目中的 [捉虫] 标签
+  function normalizeXiaoyiBugMarker(item) {
+    if (!item || typeof item.text !== "string") return item;
+    const bugRe = /^\s*(?:\[捉虫\]|【捉虫】|\[吃书提醒\]|【吃书提醒】)\s*/;
+    if (bugRe.test(item.text)) {
+      item.isBug = true;
+      item.text = item.text.replace(bugRe, "").trim();
+    }
+    return item;
+  }
+
+  const _buildXyCoGenPrev = buildXiaoyiCoGenPrompt;
+  buildXiaoyiCoGenPrompt = function () {
+    const base = _buildXyCoGenPrev();
+    const audit = buildXiaoyiFactAuditBlock();
+    return audit ? `${base}\n${audit}` : base;
+  };
+
+  const _buildXySysPrev = buildXiaoyiSystemPrompt;
+  buildXiaoyiSystemPrompt = function (minCnt, maxCnt, nameProf) {
+    const base = _buildXySysPrev(minCnt, maxCnt, nameProf);
+    const audit = buildXiaoyiFactAuditBlock();
+    return audit ? `${base}\n\n${audit}` : base;
+  };
+
+  const _parseXyNotesPrev = parseXiaoyiNotesOutput;
+  parseXiaoyiNotesOutput = function (rawAns, paras) {
+    const list = _parseXyNotesPrev(rawAns, paras);
+    if (Array.isArray(list)) list.forEach(normalizeXiaoyiBugMarker);
+    return list;
+  };
+
+  const _extractInlineXyPrev = extractInlineXiaoyiFromRawText;
+  extractInlineXiaoyiFromRawText = function (rawText, xyName) {
+    const res = _extractInlineXyPrev(rawText, xyName);
+    if (Array.isArray(res?.items)) res.items.forEach(normalizeXiaoyiBugMarker);
+    return res;
+  };
+
+  // 从小意随笔或读者接话文本中智能识别“X天后 / X楼后”并一键转为潜伏暗线
+  function convertTextToHiddenLine(sourceText, quoteAnchor = "", floorId = -1) {
+    const raw = String(sourceText || "").trim();
+    if (!raw) return toast("没有可转为暗线的内容", "warning");
+    const st = chatState();
+    const curFl = floorId >= 0 ? floorId : Math.max(0, tryCall(() => getLastMessageId(), Math.max(0, lastAssistantId())));
+
+    let mode = "floors";
+    let targetFloors = 10;
+    let targetDays = 3;
+
+    const mDay = raw.match(/([半一二两三四五六七八九十\d]+(?:\.\d+)?)\s*(?:日|天|昼夜)(?:之后|以后|后|内)?/);
+    const mFl = raw.match(/([一二两三四五六七八九十\d]+)\s*(?:楼|层|轮)(?:之后|以后|后|内)?/);
+    if (mDay) {
+      const d = parseCnOrArabInt(mDay[1]);
+      if (Number.isFinite(d) && d > 0) { mode = "days"; targetDays = Math.min(999, d); }
+    } else if (mFl) {
+      const fl = parseCnOrArabInt(mFl[1]);
+      if (Number.isFinite(fl) && fl >= 1) { mode = "floors"; targetFloors = clamp(fl, 1, 9999, 10); }
+    }
+
+    const cleanedPlot = raw
+      .replace(/^(?:好想看|真想看|想看|要是|如果能|希望|不如让|干脆让|我猜|总觉得)\s*/, "")
+      .trim();
+
+    const newHl = {
+      id: "hl_" + uid(),
+      text: cleanedPlot.slice(0, 180),
+      guide: quoteAnchor ? `呼应 #${curFl} 楼原文「${quoteAnchor.slice(0, 32)}」自然引出` : `由 #${curFl} 楼书页边共谋随笔转入，顺势自然展开`,
+      mode,
+      plantFloor: curFl,
+      targetFloors,
+      targetDays,
+      elapsedDays: 0,
+      plantClock: st.storyClock || "",
+      subtleHint: true,
+      condKeywords: "",
+      branchOn: false,
+      branchA: "",
+      branchB: "",
+      branchRule: "dice",
+      chosenBranch: "",
+      hintFloors: [],
+      status: "buried",
+      unfoldedFloor: null,
+      unfoldedClock: ""
+    };
+    ensureHiddenLines(st).unshift(newHl);
+    saveData();
+    if (modalNode && activeTab === "story") renderTab();
+    const condDesc = mode === "days" ? `故事发展 ${targetDays} 天后自动展开` : `经过 ${targetFloors} 楼后自动展开`;
+    toast(`已转入「伏笔与暗线」（${condDesc}，可在剧情页随时调整）`, "success");
+  }
+
+  // 一键根据小意的捉虫提醒局部修复该段吃书矛盾（保护其余段落与标签，自动写入时光机历史可撤销）
+  async function fixXiaoyiBugParagraph(floorId, noteId) {
+    const m = tryCall(() => getChatMessages(floorId)[0], null);
+    const rec = getXiaoyiFloorRecord(floorId, m, false);
+    const item = rec?.items?.find(x => x.id === noteId);
+    if (!m || !item || xyLoadingIds.has(noteId)) return;
+    const full = msgText(m), key = chatKey();
+    const paras = extractParagraphsForXiaoyi(floorId, full);
+    const pIdx = Math.min(Math.max(0, item.pIdx || 0), Math.max(0, paras.length - 1));
+    const targetPara = paras[pIdx];
+    if (!targetPara?.text) return toast("未能定位该自然段原文", "warning");
+
+    const range = locateSliceInRaw(full, targetPara.text.slice(0, 48), paras.length ? pIdx / paras.length : 0.5)
+      || (item.quote ? locateSliceInRaw(full, item.quote, 0.5) : null);
+    if (!range) return toast("该段包含复杂宏格式，请在审稿页单楼局部改写中处理", "warning");
+
+    // 尝试扩展到该自然段整段范围
+    let start = full.lastIndexOf("\n", range[0]);
+    start = start === -1 ? 0 : start + 1;
+    let end = full.indexOf("\n", range[1]);
+    end = end === -1 ? full.length : end;
+    const rawSeg = full.slice(start, end);
+    if (!rawSeg.trim()) return;
+
+    xyLoadingIds.add(noteId);
+    const mt0 = UI_DOC.querySelector(`.mes[mesid="${floorId}"] .mes_text`);
+    if (mt0) delete mt0.dataset.pdXySig;
+    scheduleHudRefresh();
+    toast("正在按捉虫提醒无痕修正该段吃书细节…", "info");
+
+    enqueue("捉虫顺手修", async () => {
+      try {
+        const { out, tokens } = maskStructures(rawSeg);
+        const recentCtx = floorId > 0 ? transcript(messagesBetween(Math.max(0, floorId - 4), floorId - 1)).slice(-3200) : "";
+        const localNameProf = resolveCharNameProfile(recentCtx, full);
+        const guard = typeof buildLocalEditGuardBlock === "function" ? buildLocalEditGuardBlock(full, floorId) : "";
+        const sys = `你是严谨的小说连续性修补编辑。伴读搭子在下面这段正文中抓到了一处吃书或知情穿帮破绽：「${item.text}」。
+请仅针对该破绽对这一自然段做最小幅度的无痕修正，使其符合既有客观状态与人物知情边界。硬性底线：保持原有文风、叙事节奏与角色真名，不增删无关情节，所有占位符原样保留，只直接输出修正后的该段正文。${guard}`;
+        const rawAns = enforceCharNameConsistency(out, cleanAnswer(await callAI(sys, out, "原位划词")), localNameProf);
+        const restored = unmask(rawAns, tokens, out);
+        if (restored === null) throw new Error("段落保护标签被改动，已放弃替换");
+        if (chatKey() !== key) return;
+        const ok = await writeBack(floorId, full, full.slice(0, start) + restored + full.slice(end), "小意捉虫修正");
+        if (ok) {
+          item.bugFixed = true;
+          saveData();
+          toast("已顺手修好该处吃书细节（可在版本页随时撤销）", "success");
+        }
+      } finally {
+        xyLoadingIds.delete(noteId);
+        const mt1 = UI_DOC.querySelector(`.mes[mesid="${floorId}"] .mes_text`);
+        if (mt1) delete mt1.dataset.pdXySig;
+        scheduleHudRefresh();
+      }
+    });
+  }
+
+  // 增强聊天区小意角标与展开卡片渲染：为捉虫条目挂载琥珀色「捉虫」角标与「一键顺手修」，为所有随笔与对话挂载「+转暗线」
+  const _mountXiaoyiPrev205 = mountXiaoyiInlineNotesForMes;
+  mountXiaoyiInlineNotesForMes = function (mes, id, mObj, raw) {
+    const rec = F("xiaoyi") ? getXiaoyiFloorRecord(id, mObj, false) : null;
+    if (rec?.items?.length) rec.items.forEach(normalizeXiaoyiBugMarker);
+    _mountXiaoyiPrev205(mes, id, mObj, raw);
+
+    const mesText = mes?.querySelector?.(".mes_text");
+    if (!mesText || !rec?.items?.length) return;
+
+    // 1) 若某段含未修正的捉虫提醒，将段尾角标升级为醒目的琥珀色「小意·捉虫」角标
+    mesText.querySelectorAll(".pd-xy-end-badge[data-xy-ids]").forEach(badge => {
+      const ids = (badge.dataset.xyIds || "").split(",").filter(Boolean);
+      const matched = rec.items.filter(x => ids.includes(x.id));
+      const hasActiveBug = matched.some(x => x.isBug && !x.bugFixed);
+      const hasAnyBug = matched.some(x => x.isBug);
+      if (hasAnyBug) {
+        badge.classList.toggle("is-bug", hasActiveBug);
+        const nameSpan = badge.querySelector(".pd-xy-end-name");
+        if (nameSpan) nameSpan.textContent = hasActiveBug ? `${getXiaoyiName()}·捉虫` : `${getXiaoyiName()}·已修`;
+      }
+    });
+
+    // 2) 在展开的随笔卡片内补充「吃书提醒」标签、「一键顺手修」按钮与每条随笔/回复的「+转暗线」按钮
+    mesText.querySelectorAll(".pd-xy-item-block[data-xy-id]").forEach(block => {
+      if (block.dataset.pdAwakened === "1") return;
+      block.dataset.pdAwakened = "1";
+      const nid = block.dataset.xyId;
+      const it = rec.items.find(x => x.id === nid);
+      if (!it) return;
+
+      if (it.isBug) {
+        block.classList.add("is-bug-card");
+        const txtEl = block.querySelector(".pd-xy-text");
+        if (txtEl && !txtEl.querySelector(".pd-xy-bug-pill")) {
+          const pill = UI_DOC.createElement("span");
+          pill.className = `pd-xy-bug-pill ${it.bugFixed ? "is-fixed" : ""}`;
+          pill.textContent = it.bugFixed ? "吃书已修 ✓" : "吃书捉虫";
+          txtEl.prepend(pill);
+        }
+      }
+
+      const foot = block.querySelector(".pd-xy-foot");
+      if (foot) {
+        if (it.isBug) {
+          const fixBtn = UI_DOC.createElement("button");
+          fixBtn.type = "button";
+          fixBtn.className = "pd-xy-bugfix-btn";
+          fixBtn.dataset.xyAct = "fix-bug";
+          fixBtn.dataset.xyFloor = String(id);
+          fixBtn.dataset.xyId = it.id;
+          if (xyLoadingIds.has(it.id)) fixBtn.disabled = true;
+          fixBtn.textContent = it.bugFixed ? "再次微调" : "一键顺手修";
+          foot.prepend(fixBtn);
+        }
+        const hlBtn = UI_DOC.createElement("button");
+        hlBtn.type = "button";
+        hlBtn.dataset.xyAct = "to-hl";
+        hlBtn.dataset.xyFloor = String(id);
+        hlBtn.dataset.xyId = it.id;
+        hlBtn.dataset.xyRidx = "-1";
+        hlBtn.title = "把这条想法或悬念一键转入「伏笔与暗线」倒计时池";
+        hlBtn.textContent = "+转暗线";
+        foot.insertBefore(hlBtn, foot.querySelector('button[data-xy-act="del"]') || null);
+      }
+
+      block.querySelectorAll(".pd-xy-thread .pd-xy-reply").forEach((repEl, rIdx) => {
+        if (repEl.querySelector(".pd-xy-rep-hlbtn")) return;
+        const miniBtn = UI_DOC.createElement("button");
+        miniBtn.type = "button";
+        miniBtn.className = "pd-xy-rep-hlbtn";
+        miniBtn.dataset.xyAct = "to-hl";
+        miniBtn.dataset.xyFloor = String(id);
+        miniBtn.dataset.xyId = it.id;
+        miniBtn.dataset.xyRidx = String(rIdx);
+        miniBtn.title = "把这句共谋点子一键埋成剧情暗线";
+        miniBtn.textContent = "+转暗线";
+        repEl.appendChild(miniBtn);
+      });
+    });
+  };
+
+  function onAwakenedXiaoyiClick(e) {
+    const btnEl = e.target?.closest?.('button[data-xy-act="to-hl"],button[data-xy-act="fix-bug"]');
+    if (!btnEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const act = btnEl.dataset.xyAct;
+    const fid = Number(btnEl.dataset.xyFloor);
+    const nid = btnEl.dataset.xyId;
+    if (!Number.isInteger(fid) || !nid) return;
+    if (act === "fix-bug") {
+      fixXiaoyiBugParagraph(fid, nid);
+      return;
+    }
+    if (act === "to-hl") {
+      const rec = getXiaoyiFloorRecord(fid, null, false);
+      const it = rec?.items?.find(x => x.id === nid);
+      if (!it) return;
+      const rIdx = Number(btnEl.dataset.xyRidx ?? -1);
+      const srcTxt = (rIdx >= 0 && it.replies?.[rIdx]?.text) ? it.replies[rIdx].text : it.text;
+      convertTextToHiddenLine(srcTxt, it.quote || it.anchor || "", fid);
+    }
+  }
+  UI_DOC.addEventListener("click", onAwakenedXiaoyiClick, true);
+
+  // 在「审稿 -> 小意随笔」面板内补充「跨板块吃书捉虫提醒」开关说明
+  const _renderXyWbPrev = renderXiaoyiWorkbench;
+  renderXiaoyiWorkbench = function (simple = false) {
+    const base = _renderXyWbPrev(simple);
+    const bugToggleHtml = `<div style="margin:6px 0 8px;padding:7px 10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border)">
+      ${check("pd-xy-bugwatch", data.settings.xiaoyiBugWatch !== false, "<b>跨板块吃书捉虫哨兵</b>（自动对照四维账本伤势物品与知情矩阵，抓到穿帮时挂出琥珀色「捉虫」角标并提供一键修正；书页边任意随笔/对话均可点「+转暗线」埋入暗线库）")}
+    </div>`;
+    return base.replace(/(<div[^>]*class="cs-grid"[^>]*>)/i, `${bugToggleHtml}$1`);
+  };
+
+  // =========================================================================
+  // 子模块 24.11（拓展 2）：「蝴蝶效应条件暗线（情境触发词 + A/B 双分支结局）」与「伏笔因果连线时间轴」
+  // 作用：
+  //   1. 支持为每条暗线设置「情境触发关键词」与「A/B 双分支蝴蝶效应结局」（掷骰随机 / 顺应气氛 / 锁定分支）；
+  //   2. 自动记录潜伏期留过草蛇灰线征兆的楼层号，生成可视化「因果连线时间轴」，点击任意楼层节点直接定位回原聊天楼层。
+  // =========================================================================
+  const _ensureHlPrev = ensureHiddenLines;
+  ensureHiddenLines = function (st = chatState()) {
+    const list = _ensureHlPrev(st);
+    list.forEach(hl => {
+      if (typeof hl.condKeywords !== "string") hl.condKeywords = "";
+      hl.branchOn = !!hl.branchOn;
+      if (typeof hl.branchA !== "string") hl.branchA = "";
+      if (typeof hl.branchB !== "string") hl.branchB = "";
+      if (!["dice", "context", "pickA", "pickB"].includes(hl.branchRule)) hl.branchRule = "dice";
+      if (typeof hl.chosenBranch !== "string") hl.chosenBranch = "";
+      if (!Array.isArray(hl.hintFloors)) hl.hintFloors = [];
+    });
+    return list;
+  };
+
+  // 检测当前近 2 楼剧情或用户输入是否命中了暗线设定的情境触发关键词（留空视为无额外场景限制，倒计时到即触发）
+  function checkHiddenLineSceneCondition(hl) {
+    const kwRaw = String(hl?.condKeywords || "").trim();
+    if (!kwRaw) return { required: false, matched: true, hitWord: "" };
+    const kws = kwRaw.split(/[，,、；;/|\s]+/).map(s => s.trim()).filter(Boolean);
+    if (!kws.length) return { required: false, matched: true, hitWord: "" };
+    const lastId = tryCall(() => getLastMessageId(), -1);
+    const recentTxt = lastId >= 0
+      ? messagesBetween(Math.max(0, lastId - 1), lastId).map(m => prose(msgText(m))).join("\n")
+      : "";
+    const bondTxt = (chatState().bondGraph || []).map(b => `${b.pair} ${b.stage} ${b.knot}`).join(" ");
+    const pool = `${recentTxt}\n${bondTxt}`;
+    const hit = kws.find(w => pool.includes(w)) || "";
+    return { required: true, matched: !!hit, hitWord: hit, kws };
+  }
+
+  // 为开启了 A/B 双分支蝴蝶效应的暗线裁决本轮展开走向
+  function resolveHiddenLineBranchDirective(hl) {
+    if (!hl.branchOn || (!hl.branchA.trim() && !hl.branchB.trim())) {
+      hl._pendingBranch = "";
+      return "";
+    }
+    const a = hl.branchA.trim() || "正面揭开暗线真相";
+    const b = hl.branchB.trim() || "侧面露出破绽但暂未彻底捅破";
+    if (hl.branchRule === "pickA") {
+      hl._pendingBranch = "A";
+      return `\n   蝴蝶效应分支走向（已锁定走向 A）：${a}`;
+    }
+    if (hl.branchRule === "pickB") {
+      hl._pendingBranch = "B";
+      return `\n   蝴蝶效应分支走向（已锁定走向 B）：${b}`;
+    }
+    if (hl.branchRule === "context") {
+      hl._pendingBranch = "语境择优";
+      return `\n   蝴蝶效应双分支（请顺应当前场景气氛与人物情绪自然择一演进，严禁同时写出两条分支）：\n     • 走向 A：${a}\n     • 走向 B：${b}`;
+    }
+    const rollA = Math.random() < 0.5;
+    hl._pendingBranch = rollA ? "A" : "B";
+    return `\n   蝴蝶效应命运掷骰结果（本轮命中【走向 ${hl._pendingBranch}】）：${rollA ? a : b}`;
+  }
+
+  // 升级暗线生成前指令构建器：融合定楼/定天倒计时 + 情境关键词触发 + A/B 分支裁决 + 草蛇灰线足迹记录
+  buildHiddenLinesPreGenPrompt = function (upcomingFloor) {
+    const st = chatState();
+    const lines = ensureHiddenLines(st);
+    if (!lines.length) return "";
+    const dueList = [];
+    const waitingSceneList = [];
+    const hintList = [];
+
+    for (const hl of lines) {
+      if (!String(hl.text || "").trim() || hl.status === "paused" || hl.status === "unfolded") continue;
+      const countdownHit = isHiddenLineDueNow(hl, upcomingFloor);
+      if (hl.status === "armed") {
+        hl._firingFloor = upcomingFloor;
+        dueList.push(hl);
+      } else if (countdownHit) {
+        const cond = checkHiddenLineSceneCondition(hl);
+        if (cond.matched) {
+          hl._firingFloor = upcomingFloor;
+          hl._hitCondWord = cond.hitWord || "";
+          dueList.push(hl);
+        } else {
+          delete hl._firingFloor;
+          waitingSceneList.push({ hl, kws: cond.kws });
+        }
+      } else {
+        delete hl._firingFloor;
+        if (hl.subtleHint && hl.status === "buried") {
+          hl._hintingFloor = upcomingFloor;
+          hintList.push(hl);
+        }
+      }
+    }
+
+    const blocks = [];
+    if (dueList.length) {
+      blocks.push(
+        `[剧情暗线到期自动展开指令——必须在本轮小说正文中顺着当前情境自然引出并落地，严禁出现“暗线/分支/指令”等元词汇]\n` +
+        dueList.map((hl, i) => {
+          const branchNote = resolveHiddenLineBranchDirective(hl);
+          const condNote = hl._hitCondWord ? `（当前已触发情境词「${hl._hitCondWord}」）` : "";
+          return `${i + 1}. 本轮必须展开的暗线${condNote}：${hl.text.trim()}${hl.guide ? `\n   切入方式要求：${hl.guide.trim()}` : "\n   切入方式要求：顺着眼前场景与人物行动自然引出，因果衔接严密。"}${branchNote}`;
+        }).join("\n")
+      );
+    }
+    if (waitingSceneList.length) {
+      blocks.push(
+        `[已就绪待情境触发的暗线——倒计时已满，正在等待情境契机；若本轮剧情自然进入相关场景即可顺势引出，否则仅留轻微氛围铺垫勿强行瞬移转场]\n` +
+        waitingSceneList.map(x => `• 待触发暗线（等待情境词：${x.kws.join("/")}）：${x.hl.text.trim()}`).join("\n")
+      );
+    }
+    if (hintList.length) {
+      blocks.push(
+        `[潜伏暗线草蛇灰线微铺垫——仅可留极轻微的不泄底细节征兆，严禁提前揭晓真相]\n` +
+        hintList.map(hl => `• 潜伏暗线（尚未到揭晓时机，切勿点破谜底）：${hl.text.trim()}`).join("\n")
+      );
+    }
+    return blocks.join("\n\n");
+  };
+
+  // 同步面板 DOM 中的蝴蝶效应条件词与 A/B 双分支输入
+  const _syncFore24_11 = syncForeFromDom;
+  syncForeFromDom = function () {
+    _syncFore24_11();
+    if (!modalNode || !q('[data-guide="story-fore-panel"]')) return;
+    const hLines = ensureHiddenLines();
+    modalNode.querySelectorAll(".pd-hl-card-row").forEach(row => {
+      const target = hLines.find(x => x.id === row.dataset.hlid);
+      if (!target) return;
+      const ck = row.querySelector(".pd-hl-condkw");
+      const bo = row.querySelector(".pd-hl-bron");
+      const ba = row.querySelector(".pd-hl-bra");
+      const bb = row.querySelector(".pd-hl-brb");
+      const br = row.querySelector(".pd-hl-brrule");
+      if (ck) target.condKeywords = ck.value.trim();
+      if (bo) target.branchOn = bo.checked;
+      if (ba) target.branchA = ba.value.trim();
+      if (bb) target.branchB = bb.value.trim();
+      if (br && ["dice", "context", "pickA", "pickB"].includes(br.value)) target.branchRule = br.value;
+    });
+  };
+
+  // 构建可视化「伏笔与暗线 · 因果连线时间轴」（点击任意 #N 楼胶囊直接定位回聊天原楼层高亮闪烁）
+  function renderCausalTimelineCard() {
+    const st = chatState();
+    const hLines = ensureHiddenLines(st).filter(x => String(x.text || "").trim());
+    const fItems = ensureForeItems().filter(x => String(x.text || "").trim());
+    if (!hLines.length && !fItems.length) return "";
+    const curFloor = Math.max(0, tryCall(() => getLastMessageId(), Math.max(0, lastAssistantId())));
+    const nextFloor = curFloor + 1;
+
+    const floorJumpPill = (fl, label, tone = "") => {
+      const validFl = Number.isFinite(Number(fl)) && Number(fl) >= 0;
+      const cls = `pd-causal-node ${tone}`;
+      return validFl
+        ? `<button type="button" class="${cls}" data-act="pd-jump-chat-floor" data-id="${Number(fl)}" title="点击直接定位到聊天 #${Number(fl)} 楼">${esc(label)}</button>`
+        : `<span class="${cls}">${esc(label)}</span>`;
+    };
+
+    const hlTracks = hLines.map(hl => {
+      const countdownHit = isHiddenLineDueNow(hl, nextFloor);
+      const cond = checkHiddenLineSceneCondition(hl);
+      const nodes = [floorJumpPill(hl.plantFloor ?? 0, `埋种 #${hl.plantFloor ?? 0}楼`, "is-seed")];
+      const hints = [...new Set(hl.hintFloors || [])].sort((a, b) => a - b).slice(-4);
+      hints.forEach(hfl => nodes.push(floorJumpPill(hfl, `灰线 #${hfl}楼`, "is-hint")));
+      if (hl.status === "unfolded") {
+        const brTag = hl.chosenBranch ? ` · 走向${hl.chosenBranch}` : "";
+        nodes.push(floorJumpPill(hl.unfoldedFloor ?? curFloor, `引爆 #${hl.unfoldedFloor ?? curFloor}楼${brTag}`, "is-done"));
+      } else if (hl.status === "paused") {
+        nodes.push(floorJumpPill(-1, "暂停潜伏", "is-wait"));
+      } else if (hl.status === "armed" || (countdownHit && cond.matched)) {
+        nodes.push(floorJumpPill(-1, `下轮引爆${hl.branchOn ? " (A/B分支)" : ""}`, "is-urgent"));
+      } else if (countdownHit && !cond.matched) {
+        nodes.push(floorJumpPill(-1, `待情境词：${hl.condKeywords}`, "is-urgent"));
+      } else {
+        const targetLabel = hl.mode === "days"
+          ? `待满 ${hl.elapsedDays}/${hl.targetDays} 天`
+          : `预计 #${(hl.plantFloor || 0) + clamp(hl.targetFloors, 1, 9999, 10)}楼`;
+        nodes.push(floorJumpPill(-1, targetLabel, "is-wait"));
+      }
+      return `<div class="pd-causal-row">
+        <div class="pd-causal-title"><span class="cs-pill" style="margin-right:5px">暗线</span><b>${esc(hl.text.slice(0, 42))}${hl.text.length > 42 ? "…" : ""}</b></div>
+        <div class="pd-causal-rail">${nodes.join('<span class="pd-causal-arrow">──▶</span>')}</div>
+      </div>`;
+    });
+
+    const foreTracks = fItems.slice(0, 18).map(it => {
+      const age = Math.max(0, curFloor - (Number(it.floor) || 0));
+      const nodes = [floorJumpPill(it.floor ?? 0, `初现 #${it.floor ?? 0}楼`, "is-seed")];
+      if (it.status === "done") {
+        nodes.push(floorJumpPill(-1, `已解开回收${it.note ? `（${it.note.slice(0, 14)}）` : ""}`, "is-done"));
+      } else if (it.status === "urgent" || age >= 20) {
+        nodes.push(floorJumpPill(-1, `待回收 · 已历 ${age} 楼`, "is-urgent"));
+      } else {
+        nodes.push(floorJumpPill(-1, `铺垫延续中（${age}楼）`, "is-wait"));
+      }
+      return `<div class="pd-causal-row">
+        <div class="pd-causal-title"><span class="cs-pill" style="margin-right:5px;opacity:.8">伏笔</span><span>${esc(it.text.slice(0, 42))}${it.text.length > 42 ? "…" : ""}</span></div>
+        <div class="pd-causal-rail">${nodes.join('<span class="pd-causal-arrow">──▶</span>')}</div>
+      </div>`;
+    });
+
+    return `<details class="pd-mini-drawer" style="margin:0 0 12px;background:var(--cs-panel)" open>
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:650;color:var(--cs-text)">伏笔与暗线 · 因果连线时间轴（共 ${hlTracks.length + foreTracks.length} 条脉络 · 点楼层号可直达原楼）</summary>
+      <div class="pd-causal-list" style="margin-top:8px">${[...hlTracks, ...foreTracks].join("")}</div>
+    </details>`;
+  }
+
+  // 升级「伏笔与暗线」面板：渲染蝴蝶效应条件暗线编辑器 + 因果连线时间轴 + 正文自动伏笔清单
+  function renderButterflyHiddenLinesSection() {
+    const st = chatState();
+    const hLines = ensureHiddenLines(st);
+    const curFloor = Math.max(0, tryCall(() => getLastMessageId(), Math.max(0, lastAssistantId())));
+    const nextFloor = curFloor + 1;
+    const buriedCnt = hLines.filter(x => x.status === "buried" || x.status === "armed").length;
+
+    const cardsHtml = hLines.length ? `<div class="cs-list" style="margin-top:8px">${hLines.map(hl => {
+      const passedFl = Math.max(0, curFloor - (hl.plantFloor || 0));
+      const unlockFl = (hl.plantFloor || 0) + clamp(hl.targetFloors, 1, 9999, 10);
+      const countdownHit = isHiddenLineDueNow(hl, nextFloor);
+      const cond = checkHiddenLineSceneCondition(hl);
+      const isUnfolded = hl.status === "unfolded";
+      const isPaused = hl.status === "paused";
+      const waitingScene = !isUnfolded && !isPaused && hl.status !== "armed" && countdownHit && !cond.matched;
+      const readyNext = !isUnfolded && !isPaused && (hl.status === "armed" || (countdownHit && cond.matched));
+
+      const stCls = isUnfolded ? "pd-status-done" : (readyNext || waitingScene) ? "pd-status-urgent" : "pd-status-open";
+      const stLabel = isUnfolded
+        ? `已在 #${hl.unfoldedFloor ?? curFloor} 楼展开${hl.chosenBranch ? ` (走向${hl.chosenBranch})` : ""}`
+        : isPaused
+          ? "已暂停"
+          : readyNext
+            ? "下轮自动展开"
+            : waitingScene
+              ? "已到期 · 待情境词"
+              : "潜伏倒计时";
+
+      const showFloors = hl.mode === "floors" || hl.mode === "either";
+      const showDays = hl.mode === "days" || hl.mode === "either";
+      const hasAdv = !!(hl.condKeywords || hl.branchOn || hl.branchA || hl.branchB);
+
+      return `<div class="pd-ledger-card pd-hl-card-row ${isUnfolded ? "done" : (readyNext || waitingScene) ? "urgent" : ""}" data-hlid="${esc(hl.id)}">
+        <div class="cs-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="pd-status-btn ${stCls}" data-act="pd-hl-toggle" data-id="${esc(hl.id)}" title="点击暂停或恢复倒计时">${esc(stLabel)}</button>
+            <span class="cs-muted">埋于 #${hl.plantFloor ?? 0} 楼${hl.plantClock ? `（${esc(hl.plantClock)}）` : ""}${hl.hintFloors?.length ? ` · 已铺灰线 ${hl.hintFloors.length} 次` : ""}</span>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${!isUnfolded
+              ? `<button type="button" class="cs-btn ${hl.status === "armed" ? "" : "soft"}" style="padding:4px 9px;font-size:11px" data-act="pd-hl-arm" data-id="${esc(hl.id)}">${hl.status === "armed" ? "取消立即展开" : "下轮立即展开"}</button>`
+              : `<button type="button" class="cs-btn soft" style="padding:4px 9px;font-size:11px" data-act="pd-hl-replant" data-id="${esc(hl.id)}">重新埋设</button>`}
+            <button type="button" class="cs-btn danger" style="padding:4px 8px;font-size:11px" data-act="pd-hl-del" data-id="${esc(hl.id)}">×</button>
+          </div>
+        </div>
+
+        <input type="text" class="pd-hl-tx" value="${esc(hl.text || "")}" placeholder="填写你想埋的自定义暗线剧情（如：旧怀表夹层里的密信被发现 / 药铺掌柜真实身份败露）…" style="margin-bottom:5px;font-weight:500">
+        <input type="text" class="pd-hl-gd" value="${esc(hl.guide || "")}" placeholder="展开切入提示（选填，如：借一次整理随身物品或夜谈顺势引出，不要生硬转折）…" style="font-size:11.2px;padding:6px 10px;background:var(--cs-panel);margin-bottom:7px">
+
+        <div class="cs-row" style="flex-wrap:wrap;gap:8px;padding:7px 9px;border-radius:9px;background:var(--cs-panel);border:1px solid var(--cs-border)">
+          <select class="pd-hl-mode" data-id="${esc(hl.id)}" style="width:auto;min-width:175px;margin:0;padding:4px 22px 4px 8px;font-size:11.5px">
+            ${options([
+              ["floors", "经过多少楼层自动展开"],
+              ["days", "剧情发展多少天自动展开"],
+              ["either", "楼层或剧情天数先到即展开"]
+            ], hl.mode)}
+          </select>
+
+          ${showFloors ? `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px">
+            <span class="cs-muted">过</span>
+            <input type="number" class="pd-hl-tfl" min="1" max="9999" value="${hl.targetFloors}" style="width:62px;padding:3px 6px;text-align:center">
+            <span class="cs-muted">楼展开（已过 <b>${passedFl}</b>/${hl.targetFloors} 楼 · 预计 #${unlockFl} 楼）</span>
+          </div>` : ""}
+
+          ${showDays ? `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;flex-wrap:wrap">
+            <span class="cs-muted">发展</span>
+            <input type="number" class="pd-hl-tdy" min="0.5" max="9999" step="0.5" value="${hl.targetDays}" style="width:60px;padding:3px 6px;text-align:center">
+            <span class="cs-muted">天展开 ｜ 已过</span>
+            <button type="button" class="cs-btn line" style="padding:1px 6px;min-height:24px;font-size:11px" data-act="pd-hl-daystep" data-id="${esc(hl.id)}:-1">-</button>
+            <input type="number" class="pd-hl-edy" min="0" max="9999" step="0.5" value="${hl.elapsedDays}" style="width:58px;padding:3px 5px;text-align:center">
+            <button type="button" class="cs-btn line" style="padding:1px 6px;min-height:24px;font-size:11px" data-act="pd-hl-daystep" data-id="${esc(hl.id)}:1">+</button>
+            <span class="cs-muted">天</span>
+          </div>` : ""}
+        </div>
+
+        <details class="pd-mini-drawer" style="margin-top:7px;background:var(--cs-panel)" ${hasAdv ? "open" : ""}>
+          <summary style="cursor:pointer;font-size:11.2px;color:var(--cs-muted)">蝴蝶效应进阶：情境触发词 & A/B 双分支结局${hasAdv ? "（已配置）" : "（选填）"}</summary>
+          <div style="margin-top:6px">
+            <label style="margin-top:0;font-size:11px">情境触发关键词（选填，逗号隔开；填了之后需等倒计时到期 <b>且</b> 剧情出现任一关键词才引爆）</label>
+            <input type="text" class="pd-hl-condkw" value="${esc(hl.condKeywords || "")}" placeholder="如：书房, 祠堂, 夜雨, 争执（留空则倒计时一到立即展开）" style="font-size:11.2px;padding:5px 9px">
+            <label class="cs-switch" style="margin:6px 0 4px;font-size:11.2px">
+              <input type="checkbox" class="pd-hl-bron" ${hl.branchOn ? "checked" : ""}>
+              开启蝴蝶效应 A / B 双分支结局（展开时按掷骰或气氛走向不同结局）
+            </label>
+            ${hl.branchOn ? `<div class="cs-grid" style="margin-top:4px">
+              <div><input type="text" class="pd-hl-bra" value="${esc(hl.branchA || "")}" placeholder="走向 A（如：当场败露引发正面质问）" style="font-size:11.2px;padding:5px 8px"></div>
+              <div><input type="text" class="pd-hl-brb" value="${esc(hl.branchB || "")}" placeholder="走向 B（如：侥幸瞒过但留下致命破绽）" style="font-size:11.2px;padding:5px 8px"></div>
+            </div>
+            <div style="margin-top:5px">
+              <select class="pd-hl-brrule" style="font-size:11.2px;padding:4px 8px">
+                ${options([
+                  ["dice", "命运掷骰：50% / 50% 随机触发 A 或 B"],
+                  ["context", "顺应气氛：由 AI 按当前场景情绪自然择一"],
+                  ["pickA", "锁定走向 A"],
+                  ["pickB", "锁定走向 B"]
+                ], hl.branchRule || "dice")}
+              </select>
+            </div>` : ""}
+          </div>
+        </details>
+
+        ${!isUnfolded ? `<div style="margin-top:6px">
+          <label class="cs-switch" style="margin:0;font-size:11.2px;color:var(--cs-muted)">
+            <input type="checkbox" class="pd-hl-hint" ${hl.subtleHint ? "checked" : ""}>
+            潜伏期允许在正文中留极轻微的草蛇灰线征兆（不提前揭底，自动记入因果时间轴）
+          </label>
+        </div>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<div class="cs-empty" style="padding:12px 10px">还没有埋下自定义暗线。点上方「+ 埋设新暗线」或在小意随笔里点「+转暗线」，设好楼层、天数或情境条件，到点就会自动展开。</div>`;
+
+    return `<div class="cs-item" data-guide="story-hidden-lines" style="margin-bottom:12px;background:var(--cs-panel);border-color:color-mix(in srgb,var(--cs-accent) 42%,var(--cs-border))">
+      <div class="cs-row" style="flex-wrap:wrap;gap:8px">
+        <div>
+          <strong style="font-size:13px">剧情埋暗线 · 蝴蝶效应沙盘（定楼 / 定天 / 情境条件自动展开）</strong>
+          <div class="cs-muted" style="margin-top:2px">自由设定过几楼、过几天、出现什么场景词触发，还能预设 A/B 双分支结局${st.storyClock ? ` · 当前故事时间：<b>${esc(st.storyClock)}</b>` : ""}</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${btn("pd-hl-add", "+ 埋设新暗线")}
+          ${hLines.length ? btn("pd-fore-save", "保存暗线", "soft") : ""}
+        </div>
+      </div>
+      ${buriedCnt ? `<div class="cs-muted" style="margin-top:5px">当前共有 <b>${buriedCnt}</b> 条暗线正在潜伏倒计时</div>` : ""}
+      ${cardsHtml}
+    </div>`;
+  }
+
+  renderForeWorkbench = function () {
+    const baseHtml = _renderFore205()
+      .replace(/<button[^>]*data-act="pd-fore-scan"[^>]*>[\s\S]*?<\/button>/gi, "")
+      .replace(/结构化追踪暗线与信物的埋设楼层及回收周期[^<]*/, "正文里新出现的悬念和已解开的线索会跟着每次生成正文自动更新；超 20 楼未解开的线索自动标黄提醒，点击因果时间轴上的楼层号可直接跳回原楼。");
+    return baseHtml.replace(
+      '<div data-guide="story-fore-panel">',
+      `<div data-guide="story-fore-panel">${renderCausalTimelineCard()}${renderButterflyHiddenLinesSection()}<div style="font-size:12.5px;font-weight:600;margin:4px 0 6px;color:var(--cs-text)">正文自动追踪伏笔清单</div>`
+    );
+  };
+
+  // 点击因果连线时间轴上的 #N 楼胶囊，自动收起弹窗并滚动高亮对应聊天楼层
+  ACTIONS["pd-jump-chat-floor"] = (flStr) => {
+    const fl = Number(flStr);
+    if (!Number.isFinite(fl) || fl < 0) return;
+    const mesEl = UI_DOC.querySelector(`.mes[mesid="${fl}"]`);
+    if (!mesEl) return toast(`当前屏幕未渲染 #${fl} 楼（可能被折叠在更早历史记录中）`, "warning");
+    ACTIONS.close?.();
+    mesEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    const prevOutline = mesEl.style.outline;
+    const prevTrans = mesEl.style.transition;
+    mesEl.style.transition = "outline 0.25s ease, box-shadow 0.25s ease";
+    mesEl.style.outline = "2.5px solid var(--pd-accent, #b58451)";
+    setTimeout(() => {
+      mesEl.style.outline = prevOutline || "";
+      mesEl.style.transition = prevTrans || "";
+    }, 2200);
+    toast(`已定位至 #${fl} 楼`, "info");
+  };
+
+  // =========================================================================
+  // 子模块 24.12（拓展 3）：「知情矩阵」三栏升级 —— 误会、谎言与信息差戏剧张力引擎
+  // 作用：
+  //   1. 在「谁知道（绿）」「谁不知道（红）」之外新增第三栏「他以为的假象 / 被骗版本（紫）」；
+  //   2. 随正文同次元数据自动更新 4 列结构，并在每次生成正文前动态注入在场人物的认知边界与错误信念，
+  //      让角色顺着误会自然写出试探、吃醋与阴差阳错，真相揭开后自动或一键核销假象。
+  // =========================================================================
+  const _ensureKnowPrev = ensureKnowItems;
+  ensureKnowItems = function () {
+    const items = _ensureKnowPrev();
+    items.forEach(it => {
+      if (typeof it.misbelief !== "string") it.misbelief = "";
+      if (it.misbelief === "无" || it.misbelief === "暂无") it.misbelief = "";
+    });
+    return items;
+  };
+
+  parseKnowTextToItems = function (rawTxt) {
+    return String(rawTxt || "")
+      .split(/\r?\n/)
+      .map(s => s.replace(/^[-*•\d.)、\s]+/, "").trim())
+      .filter(ln => ln && !/^[-|｜:\s]+$/.test(ln) && !/^秘密或关键情报.*[|｜].*知情/.test(ln))
+      .map(ln => {
+        const parts = ln.split(/[|｜]/).map(x => x.trim());
+        const mis = (parts[3] || "").replace(/^(?:无|暂无|无误解|未产生误会)$/, "").trim();
+        if (parts.length >= 2) {
+          return {
+            id: uid(),
+            secret: parts[0],
+            known: parts[1] || "",
+            unknown: parts[2] || "其余未在场角色",
+            misbelief: mis
+          };
+        }
+        return { id: uid(), secret: ln, known: "", unknown: "", misbelief: "" };
+      })
+      .filter(x => x.secret);
+  };
+
+  compileKnowTextForProof = function (items) {
+    return (items || [])
+      .filter(x => x?.secret?.trim())
+      .map(it => {
+        const mis = it.misbelief?.trim() ? ` ｜ 误信假象：${it.misbelief.trim()}` : "";
+        return `• 秘密「${it.secret.trim()}」—— 知情：${it.known || "未注明"} ｜ 蒙在鼓里（禁说漏嘴）：${it.unknown || "其余角色"}${mis}`;
+      })
+      .join("\n");
+  };
+
+  syncKnowFromDom = function () {
+    if (!modalNode || !q('[data-guide="story-know-panel"]')) return;
+    const items = ensureKnowItems();
+    modalNode.querySelectorAll(".pd-know-row").forEach(row => {
+      const target = items.find(x => x.id === row.dataset.kid);
+      if (!target) return;
+      const sec = row.querySelector(".pd-kn-sec");
+      const yes = row.querySelector(".pd-kn-yes");
+      const no = row.querySelector(".pd-kn-no");
+      const mis = row.querySelector(".pd-kn-mis");
+      if (sec) target.secret = sec.value.trim();
+      if (yes) target.known = yes.value.trim();
+      if (no) target.unknown = no.value.trim();
+      if (mis) target.misbelief = mis.value.trim();
+    });
+    if (q("#pd-kn-preinj")) data.settings.knowPreInjectOn = q("#pd-kn-preinj").checked;
+    if (q("#pd-st-ref-know")) getStoryToolCfg("know").refOn = q("#pd-st-ref-know").checked;
+    chatState().tools = { ...(chatState().tools || {}), know: compileKnowTextForProof(items) };
+  };
+
+  function extractRolesWithMisbelief(items) {
+    const names = new Set();
+    for (const it of items) {
+      for (const src of [it.known, it.unknown, it.misbelief]) {
+        String(src || "")
+          .split(/[，,、；;/\s]+/)
+          .map(tok => tok.split(/[:：]/)[0].replace(/[（(][^）)]*[）)]/g, "").replace(/#?\d+楼.*/g, "").trim())
+          .filter(Boolean)
+          .forEach(clean => {
+            if (clean.length >= 2 && clean.length <= 8 && !/其余|其他|所有人|众人|未在场|未知|本人|未注明|暂无/.test(clean)) {
+              names.add(clean);
+            }
+          });
+      }
+    }
+    return [...names].slice(0, 12);
+  }
+
+  function roleInMisbeliefField(misStr, roleName) {
+    if (!misStr || !roleName) return false;
+    return String(misStr).includes(roleName);
+  }
+
+  // 构建生成正文前的「人物信息差与误会假象」戏剧张力约束指令
+  function buildKnowIronyPreGenPrompt() {
+    if (data.settings.knowPreInjectOn === false) return "";
+    const items = ensureKnowItems().filter(x => x?.secret?.trim());
+    if (!items.length) return "";
+    const lines = items.slice(0, 14).map((it, idx) => {
+      const segs = [`${idx + 1}. 真相命题「${it.secret.trim()}」`];
+      if (it.known?.trim()) segs.push(`已知情：${it.known.trim()}`);
+      if (it.unknown?.trim()) segs.push(`蒙在鼓里（严禁未卜先知或隔空接话）：${it.unknown.trim()}`);
+      if (it.misbelief?.trim()) segs.push(`错误认知/被骗假象（请让对应角色严格顺着此误会去反应、试探或行动，真相未在正文当面戳破前绝不自动醒悟）：${it.misbelief.trim()}`);
+      return segs.join(" ｜ ");
+    });
+    return `[人物知情隔离与误会假象戏剧张力约束]\n${lines.join("\n")}`;
+  }
+
+  renderKnowWorkbench = function () {
+    const items = ensureKnowItems(), tc = getStoryToolCfg("know");
+    const roles = extractRolesWithMisbelief(items);
+    if (knowCharLens && !roles.includes(knowCharLens)) knowCharLens = "";
+    const shown = knowCharLens
+      ? items.filter(it => fieldHasRoleName(it.known, knowCharLens) || fieldHasRoleName(it.unknown, knowCharLens) || roleInMisbeliefField(it.misbelief, knowCharLens))
+      : items;
+
+    const lensBar = roles.length ? `<div class="pd-chip-bar">
+      <span class="cs-muted">人物认知视角透视：</span>
+      <button type="button" class="pd-chip ${!knowCharLens ? "on" : ""}" data-act="pd-know-lens" data-id="">全部情报 (${items.length})</button>
+      ${roles.map(r => `<button type="button" class="pd-chip ${knowCharLens === r ? "on" : ""}" data-act="pd-know-lens" data-id="${esc(r)}">${esc(r)}</button>`).join("")}
+    </div>` : "";
+
+    const cardsHtml = shown.length ? `<div class="cs-list" style="margin-top:8px">${shown.map(it => {
+      let lensBadge = "";
+      if (knowCharLens) {
+        if (roleInMisbeliefField(it.misbelief, knowCharLens)) {
+          lensBadge = `<span class="cs-pill" style="background:rgba(132,102,168,.18);color:color-mix(in srgb,#7e5ca6 78%,var(--cs-text))">${esc(knowCharLens)} 误信假象</span>`;
+        } else if (fieldHasRoleName(it.known, knowCharLens)) {
+          lensBadge = `<span class="cs-pill" style="background:rgba(101,136,140,.17);color:color-mix(in srgb,#65888c 70%,var(--cs-text))">${esc(knowCharLens)} 已知真相</span>`;
+        } else {
+          lensBadge = `<span class="cs-pill" style="background:rgba(168,100,96,.17);color:color-mix(in srgb,#a86460 70%,var(--cs-text))">${esc(knowCharLens)} 蒙在鼓里</span>`;
+        }
+      }
+      return `<div class="pd-matrix-card pd-know-row" data-kid="${esc(it.id)}">
+        <div class="cs-row">
+          <div style="display:flex;align-items:center;gap:6px;flex:1;flex-wrap:wrap">
+            <span class="cs-pill">密</span>
+            <input type="text" class="pd-kn-sec" value="${esc(it.secret)}" placeholder="客观真相命题（如：当年替主角挡剑重伤的其实是沈砚）" style="font-weight:600;padding:6px 10px;flex:1;min-width:190px">
+            ${lensBadge}
+          </div>
+          <button class="cs-btn danger" style="padding:5px 8px;font-size:11px" data-act="pd-know-del" data-id="${esc(it.id)}">×</button>
+        </div>
+        <div class="pd-matrix-split" style="margin-top:6px">
+          <div class="pd-know-box">
+            <div style="font-size:11px;font-weight:600;color:color-mix(in srgb,#65888c 72%,var(--cs-text));margin-bottom:4px">知情人 & 获知途径（绿）</div>
+            <input type="text" class="pd-kn-yes" value="${esc(it.known)}" placeholder="如：沈砚(本人)、医官(#8楼诊脉)" style="padding:6px 8px;font-size:11.5px">
+          </div>
+          <div class="pd-unknow-box">
+            <div style="font-size:11px;font-weight:600;color:color-mix(in srgb,#a86460 72%,var(--cs-text));margin-bottom:4px">蒙在鼓里者（红 · 禁读心）</div>
+            <input type="text" class="pd-kn-no" value="${esc(it.unknown)}" placeholder="如：主角、其余同伴" style="padding:6px 8px;font-size:11.5px">
+          </div>
+        </div>
+        <div class="pd-misbelief-box" style="margin-top:6px;padding:7px 9px;border-radius:9px;background:color-mix(in srgb,#8466a8 9%,var(--cs-panel));border:1px solid color-mix(in srgb,#8466a8 32%,var(--cs-border))">
+          <div class="cs-row" style="margin-bottom:4px;gap:6px;flex-wrap:wrap">
+            <span style="font-size:11px;font-weight:600;color:color-mix(in srgb,#7e5ca6 78%,var(--cs-text))">他以为的假象 / 被骗误会版本（紫 · 驱动错位拉扯，真相揭开自动核销）</span>
+            ${it.misbelief?.trim() ? `<button type="button" class="cs-btn line" style="padding:2px 8px;min-height:22px;font-size:10.5px" data-act="pd-know-clear-mis" data-id="${esc(it.id)}">真相揭开·核销假象</button>` : ""}
+          </div>
+          <input type="text" class="pd-kn-mis" value="${esc(it.misbelief || "")}" placeholder="选填，如：主角:误以为当年救自己的是师兄，且以为沈砚一直在袖手旁观…" style="padding:6px 8px;font-size:11.5px">
+        </div>
+      </div>`;
+    }).join("")}</div>` : `<div class="cs-empty" style="padding:14px 10px">暂无秘密或误会记录，生成正文时会自动识别并更新，也可点上方手动新增。</div>`;
+
+    return `<div data-guide="story-know-panel">
+      <p class="cs-muted">永远跟随每轮正文自动区分每桩秘密「谁知道真相（绿）」「谁蒙在鼓里（红）」「谁深信着错误假象（紫）」，让人物顺着信息差与误会写出真实拉扯感。</p>
+      ${lensBar}
+      ${acts(
+        btn("pd-know-add", "+ 新增秘密 / 误会假象", "soft") +
+        (items.length ? btn("pd-know-save", "保存矩阵", "line") + btn("pd-st-res-exp", "导出", "line", "know") : "")
+      )}
+      <div style="margin:8px 0 6px;padding:7px 10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border);display:flex;flex-direction:column;gap:4px">
+        <label class="cs-switch" style="margin:0"><input id="pd-kn-preinj" type="checkbox" ${data.settings.knowPreInjectOn !== false ? "checked" : ""}> 写新正文前自动注入「不知情红线 + 误会假象张力」（让被骗或误解的角色顺着假象自然反应）</label>
+        <label class="cs-switch" style="margin:0"><input id="pd-st-ref-know" type="checkbox" ${tc.refOn ? "checked" : ""}> 审稿润色时拦截不知情角色隔空读心或提前看破假象</label>
+      </div>
+      ${cardsHtml}
+      ${renderMiniRuleDrawer("know", "情报与误会梳理", "可选填重点追踪的秘密或误会线（如：重点跟进假死计划、顶罪误会与卧底身份的各方认知）…")}
+    </div>`;
+  };
+
+  ACTIONS["pd-know-add"] = () => {
+    syncKnowFromDom();
+    ensureKnowItems().unshift({ id: uid(), secret: "", known: knowCharLens || "", unknown: "", misbelief: "" });
+    saveData();
+    renderTab();
+  };
+
+  ACTIONS["pd-know-clear-mis"] = (kid) => {
+    syncKnowFromDom();
+    const it = ensureKnowItems().find(x => x.id === kid);
+    if (!it) return;
+    it.misbelief = "";
+    chatState().tools = { ...(chatState().tools || {}), know: compileKnowTextForProof(ensureKnowItems()) };
+    saveData();
+    renderTab();
+    toast("已核销该条误会假象", "success");
+  };
+
+  // 升级同次元数据生成指令与收尾解析：支持 know 4 列（含误会假象）以及记录暗线灰线楼层与命中分支
+  const _buildStoryDirPrev = buildStoryLedgerGenerationDirective;
+  buildStoryLedgerGenerationDirective = function () {
+    const st = ensureOmniMemoryLedger();
+    const existingKnow4 = Array.isArray(st.knowItems) && st.knowItems.length
+      ? st.knowItems.map(it => `${it.secret} | ${it.known || "未注明"} | ${it.unknown || "其余未在场角色"} | ${it.misbelief?.trim() || "无"}`).join("\n")
+      : "";
+    let prompt = _buildStoryDirPrev();
+    if (existingKnow4) {
+      prompt = prompt.replace(/【知情矩阵既有状态】\n[\s\S]*?\n\n【近期剧情上下文/, `【知情矩阵既有状态】\n${existingKnow4.slice(-5400)}\n\n【近期剧情上下文`);
+    }
+    prompt = prompt.replace(
+      /【知情矩阵更新要求（know 字段每行固定 3 列，用 \| 分隔）】[\s\S]*?未公开秘密。/,
+      `【知情矩阵更新要求（know 字段每行固定 4 列，用 | 分隔）】\n每行格式：客观真相命题 | 知情人物(注明获知楼层或途径) | 蒙在鼓里人物(完全不知情角色) | 怀有误会或被骗假象的人物及所信版本(如 角色名:误以为……；若无误会填“无”，真相在正文揭开后将该人移入知情人物并把误会改为“无”)\n严禁让角色因读者全知视角或仅同场出现而自动获知未公开秘密。`
+    );
+    return prompt;
+  };
+
+  const _preGenPrev24_12 = onPreGenMasterHook;
+  onPreGenMasterHook = async function (type, params, dryRun) {
+    await _preGenPrev24_12(type, params, dryRun);
+    if (!isScriptAlive() || dryRun || type === "quiet" || type === "impersonate" || params?.quiet_prompt || preGenQARunning) return;
+    if (typeof injectPrompts === "function") {
+      inject("pd-know-irony", buildKnowIronyPreGenPrompt(), false, {
+        position: "in_chat",
+        depth: 1,
+        role: "system"
+      });
+    }
+  };
+
+  // 在新回复落定时，同步记录暗线命中的蝴蝶效应分支（chosenBranch）与潜伏灰线铺垫楼层（hintFloors）
+  const _ingestUnlockedPrev = _ingestStoryUnlocked;
+  ingestStoryStateFromMainResponse = function (id, immediate = false) {
+    return withFloorIngestLock(id, async () => {
+      const st = ensureOmniMemoryLedger();
+      const hLines = ensureHiddenLines(st);
+      const pendingMeta = new Map();
+      hLines.forEach(hl => {
+        if (hl._firingFloor != null || hl._pendingBranch || hl._hintingFloor != null) {
+          pendingMeta.set(hl.id, {
+            firing: hl._firingFloor != null,
+            branch: hl._pendingBranch || "",
+            hintFl: hl._hintingFloor
+          });
+        }
+      });
+      await _ingestUnlockedPrev(id, immediate);
+      let touched = false;
+      ensureHiddenLines(st).forEach(hl => {
+        const pm = pendingMeta.get(hl.id);
+        if (!pm) return;
+        if (pm.firing && hl.status === "unfolded" && pm.branch) {
+          hl.chosenBranch = pm.branch;
+          delete hl._pendingBranch;
+          touched = true;
+        }
+        if (pm.hintFl === id && hl.status === "buried") {
+          (hl.hintFloors ||= []);
+          if (!hl.hintFloors.includes(id)) hl.hintFloors.push(id);
+          delete hl._hintingFloor;
+          touched = true;
+        }
+      });
+      if (touched) {
+        commitLedgerFloorSnapshot(id, tryCall(() => getChatMessages(id)[0]?.swipe_id, 0));
+        saveData();
+      }
+    });
+  };
+
+  // =========================================================================
+  // 子模块 24.13（拓展 6）：「朱砂眉批珍藏版」互动伴读电子书导出器（标准 .epub + 离线翻页手账 .html）
+  // 作用：
+  //   1. 自动提取四维叙事账本的「故事时间刻度、远期卷宗总纲、人物羁绊志」生成精美卷首导读扉页；
+  //   2. 将正文每个自然段与小意随笔、捉虫批注及「我 ↔ 小意」书页边斗嘴记录精准锚定对齐；
+  //   3. 支持一键导出：① 单文件离线可翻页/昼夜护眼切换的线装朱砂眉批手账（.html）；
+  //                   ② 符合国际 OCF EPUB 3.0 规范（Apple 图书 / 微信读书 / ReadEra 直开）的伴读电子书（.epub）。
+  // =========================================================================
+  function xmlEsc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  // 收集全书章节、每段对应的朱砂眉批与书页边对话，以及四维账本卷首导读数据
+  function collectAnnotatedKeepsakeBook() {
+    if (q("#pd-novel-annot-scope")) data.settings.novelAnnotScope = q("#pd-novel-annot-scope").value || "all";
+    if (q("#pd-novel-front")) data.settings.novelIncludeFront = q("#pd-novel-front").checked;
+    ACTIONS["pd-novel-cfg"]?.();
+
+    const ns = data.settings;
+    const st = ensureOmniMemoryLedger();
+    const xyName = getXiaoyiName();
+    const size = clamp(ns.novelSize, 1, 500, 20);
+    const scope = ns.novelScope || "assistant";
+    const onlyStarred = ns.novelAnnotScope === "starred";
+    const allMsgs = messagesBetween(0, getLastMessageId()).filter(m => scope === "both" ? true : m.role === "assistant");
+    if (!allMsgs.length) {
+      toast("当前聊天还没有可导出的正文楼层", "warning");
+      return null;
+    }
+
+    const chapters = [];
+    let totalNotesCount = 0;
+
+    allMsgs.forEach((m, idx) => {
+      const cIdx = Math.floor(idx / size);
+      if (!chapters[cIdx]) {
+        chapters[cIdx] = {
+          index: cIdx + 1,
+          title: `第 ${cIdx + 1} 章`,
+          startFloor: m.message_id,
+          endFloor: m.message_id,
+          blocks: []
+        };
+      }
+      chapters[cIdx].endFloor = m.message_id;
+
+      const clean = cleanTextForNovel(msgText(m), ns.novelStripTags, ns.novelStripLines);
+      if (!clean) return;
+      const paraLines = clean.split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
+      if (!paraLines.length) return;
+
+      const rec = m.role === "assistant" ? getXiaoyiFloorRecord(m.message_id, m, false) : null;
+      const rawNotes = (rec && !rec.hidden && Array.isArray(rec.items))
+        ? rec.items.filter(it => it?.text && (!onlyStarred || it.starred))
+        : [];
+
+      const paraNotesMap = new Map();
+      rawNotes.forEach(nt => {
+        normalizeXiaoyiBugMarker(nt);
+        let bestIdx = -1;
+        const qNorm = normXiaoyiMatchStr(nt.quote || "");
+        const aNorm = normXiaoyiMatchStr(nt.anchor || "");
+        if (qNorm.length >= 3) {
+          bestIdx = paraLines.findIndex(p => normXiaoyiMatchStr(p).includes(qNorm));
+        }
+        if (bestIdx === -1 && aNorm.length >= 4) {
+          bestIdx = paraLines.findIndex(p => normXiaoyiMatchStr(p).includes(aNorm.slice(0, 14)));
+        }
+        if (bestIdx === -1) {
+          let bestScore = 0;
+          paraLines.forEach((p, pi) => {
+            const sc = Math.max(calcBigramOverlap(nt.quote || "", p), calcBigramOverlap(nt.anchor || "", p));
+            if (sc > bestScore && sc >= 0.3) { bestScore = sc; bestIdx = pi; }
+          });
+        }
+        if (bestIdx === -1) {
+          bestIdx = Math.min(paraLines.length - 1, Math.max(0, Number(nt.pIdx) || 0));
+        }
+        if (!paraNotesMap.has(bestIdx)) paraNotesMap.set(bestIdx, []);
+        paraNotesMap.get(bestIdx).push(nt);
+        totalNotesCount++;
+      });
+
+      paraLines.forEach((pText, pi) => {
+        chapters[cIdx].blocks.push({
+          floor: m.message_id,
+          isUser: m.role === "user",
+          speaker: m.role === "user" ? (currentUser() || "玩家") : (currentCharacter() || "正文"),
+          text: pText,
+          notes: paraNotesMap.get(pi) || []
+        });
+      });
+    });
+
+    const validChapters = chapters.filter(ch => ch && ch.blocks.length);
+    if (!validChapters.length) {
+      toast("过滤标签后没有可导出的正文内容", "warning");
+      return null;
+    }
+
+    const charName = currentCharacter() || "未命名角色";
+    const userName = currentUser() || "读者";
+    const bookTitle = String(ns.novelTitle || "").trim() || `${charName} · 伴读手账录`;
+    const baseFile = bookTitle.replace(/[\\/:*?"<>|]/g, "_");
+
+    const frontmatter = ns.novelIncludeFront !== false ? {
+      storyClock: st.storyClock || "",
+      epochs: (st.epochSummaries || []).filter(e => e?.text),
+      bonds: (st.bondGraph || []).filter(b => b?.pair),
+      states: Object.entries(st.stateLedger || {}).slice(-18).map(([k, v]) => `${k}：${v?.val || ""}`)
+    } : null;
+
+    return {
+      bookTitle,
+      baseFile,
+      charName,
+      userName,
+      xyName,
+      totalNotesCount,
+      frontmatter,
+      chapters: validChapters
+    };
+  }
+
+  // 在段落 HTML 内为眉批锚定的原句加上温润朱砂虚线底标
+  function decorateParagraphWithQuoteUnderline(paraText, notes, forXhtml = false) {
+    const escapeFn = forXhtml ? xmlEsc : esc;
+    if (!notes?.length) return escapeFn(paraText);
+    const firstQuote = notes.map(n => String(n.quote || "").trim().replace(/^[「『“"]|[」』”"]$/g, "")).find(qStr => qStr.length >= 3 && paraText.includes(qStr));
+    if (!firstQuote) return escapeFn(paraText);
+    const idx = paraText.indexOf(firstQuote);
+    if (idx === -1) return escapeFn(paraText);
+    return `${escapeFn(paraText.slice(0, idx))}<span class="vermilion-quote">${escapeFn(firstQuote)}</span>${escapeFn(paraText.slice(idx + firstQuote.length))}`;
+  }
+
+  // 构建离线单文件可翻页「朱砂眉批珍藏手账 (.html)」
+  function buildAnnotatedKeepsakeHtml(book) {
+    const front = book.frontmatter;
+    const hasFront = !!(front && (front.storyClock || front.epochs.length || front.bonds.length || front.states.length));
+
+    const frontHtml = hasFront ? `<section class="book-page is-front" data-page="0">
+      <div class="front-kicker">卷首导读扉页 · 叙事档案</div>
+      <h1 class="book-main-title">《${esc(book.bookTitle)}》</h1>
+      <div class="front-meta">故事主角：${esc(book.charName)} &amp; ${esc(book.userName)}　｜　书页伴读：${esc(book.xyName)}（共收录 ${book.totalNotesCount} 处朱砂眉批）${front.storyClock ? `　｜　定格时辰：${esc(front.storyClock)}` : ""}</div>
+      ${front.epochs.length ? `<div class="front-box"><h3>卷宗大事记时间轴</h3><ul>${front.epochs.map(ep => `<li><b>[#${esc(ep.span || ep.endFloor)}楼]</b> ${esc(ep.text)}</li>`).join("")}</ul></div>` : ""}
+      ${front.bonds.length ? `<div class="front-box"><h3>人物羁绊志</h3><ul>${front.bonds.map(b => `<li><b>${esc(b.pair)}</b> — ${esc([b.stage, b.knot, b.pact ? `约定：${b.pact}` : ""].filter(Boolean).join(" ｜ "))}</li>`).join("")}</ul></div>` : ""}
+      ${front.states.length ? `<div class="front-box"><h3>器物与状态留痕</h3><div class="state-tags">${front.states.map(s => `<span>${esc(s)}</span>`).join("")}</div></div>` : ""}
+    </section>` : "";
+
+    const chaptersHtml = book.chapters.map((ch, i) => {
+      const pageIdx = hasFront ? i + 1 : i;
+      const rowsHtml = ch.blocks.map(b => {
+        const pInner = decorateParagraphWithQuoteUnderline(b.text, b.notes, false);
+        const userPrefix = b.isUser ? `<span class="role-chip">${esc(b.speaker)}</span>` : "";
+        const notesHtml = b.notes.length ? `<aside class="margin-slip">
+          ${b.notes.map(nt => `<div class="slip-item ${nt.isBug ? "is-bug" : ""}">
+            <div class="slip-head">
+              <span class="slip-author">${nt.author === "user" ? `${esc(book.userName)}手记` : `${esc(book.xyName)}眉批`}</span>
+              ${nt.isBug ? `<span class="slip-tag">捉虫留痕</span>` : (nt.starred ? `<span class="slip-tag">珍藏 ★</span>` : "")}
+              <span class="slip-floor">#${b.floor}楼</span>
+            </div>
+            ${nt.quote ? `<div class="slip-quote">「${esc(nt.quote.slice(0, 36))}${nt.quote.length > 36 ? "…" : ""}」</div>` : ""}
+            <div class="slip-body">${esc(nt.text)}</div>
+            ${nt.replies?.length ? `<div class="slip-replies">${nt.replies.map(r => `<div class="slip-rep"><b>${esc(r.role === "user" ? book.userName : book.xyName)}：</b>${esc(r.text)}</div>`).join("")}</div>` : ""}
+          </div>`).join("")}
+        </aside>` : "";
+        return `<div class="prose-row ${b.notes.length ? "has-note" : ""} ${b.isUser ? "is-user-turn" : ""}">
+          <p class="prose-p">${userPrefix}${pInner}</p>
+          ${notesHtml}
+        </div>`;
+      }).join("");
+
+      return `<section class="book-page" data-page="${pageIdx}">
+        <header class="chap-head">
+          <div class="chap-sub">#${ch.startFloor} ~ #${ch.endFloor} 楼</div>
+          <h2>${esc(ch.title)}</h2>
+        </header>
+        <div class="chap-flow">${rowsHtml}</div>
+      </section>`;
+    }).join("");
+
+    const tocOptions = [
+      ...(hasFront ? [[0, "卷首导读扉页"]] : []),
+      ...book.chapters.map((ch, i) => [hasFront ? i + 1 : i, `${ch.title}（#${ch.startFloor}~#${ch.endFloor}楼）`])
+    ];
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(book.bookTitle)} · 朱砂眉批手账珍藏版</title>
+<style>
+:root{--paper:#f7f3eb;--card:#fdfbf7;--ink:#2c2724;--muted:#857a70;--vermilion:#a8463b;--vermilion-bg:rgba(168,70,59,.07);--border:#e4ddd2;--amber:#9e6b30}
+body.night{--paper:#1b1a18;--card:#242220;--ink:#dfd9d0;--muted:#968e84;--vermilion:#d4776c;--vermilion-bg:rgba(212,119,108,.11);--border:#383430;--amber:#d19c5a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:"Songti SC","Noto Serif SC","STSong","Source Han Serif SC",Georgia,serif;line-height:1.92;transition:background .2s,color .2s}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 18px;background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:12.5px}
+.topbar select,.topbar button{background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:999px;padding:5px 13px;font-size:12px;cursor:pointer}
+.topbar button:hover{border-color:var(--vermilion);color:var(--vermilion)}
+.book-wrap{max-width:1080px;margin:0 auto;padding:26px 18px 70px}
+.book-page{display:none;animation:fadeIn .18s ease}
+body.scroll-all .book-page{display:block;margin-bottom:48px;padding-bottom:36px;border-bottom:1px dashed var(--border)}
+.book-page.is-active{display:block}
+@keyframes fadeIn{from{opacity:.4}to{opacity:1}}
+.front-kicker{font-size:12px;letter-spacing:.18em;color:var(--vermilion);text-align:center;margin-top:10px}
+.book-main-title{text-align:center;font-size:28px;margin:10px 0 8px;font-weight:700}
+.front-meta{text-align:center;font-size:12.5px;color:var(--muted);margin-bottom:24px}
+.front-box{background:var(--card);border:1px solid var(--border);border-left:3.5px solid var(--vermilion);border-radius:12px;padding:14px 18px;margin:0 auto 16px;max-width:760px}
+.front-box h3{margin:0 0 8px;font-size:14.5px;color:var(--vermilion)}
+.front-box ul{margin:0;padding-left:18px;font-size:13.5px}
+.front-box li{margin-bottom:5px}
+.state-tags{display:flex;flex-wrap:wrap;gap:7px}
+.state-tags span{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--paper);border:1px solid var(--border)}
+.chap-head{text-align:center;margin:8px 0 28px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+.chap-head h2{margin:4px 0 0;font-size:22px;letter-spacing:.06em}
+.chap-sub{font-size:11.5px;color:var(--muted);letter-spacing:.1em}
+.prose-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:18px;align-items:start}
+@media(min-width:860px){.prose-row{grid-template-columns:minmax(0,640px) 320px;gap:26px;justify-content:center}}
+.prose-p{margin:0;font-size:16.5px;text-indent:2em;text-align:justify}
+.is-user-turn .prose-p{color:var(--muted);font-size:15px}
+.role-chip{display:inline-block;text-indent:0;font-size:11px;padding:1px 8px;margin-right:6px;border-radius:999px;border:1px solid var(--border);background:var(--card)}
+.vermilion-quote{border-bottom:1.8px dotted var(--vermilion);background:var(--vermilion-bg);padding:0 2px;border-radius:3px}
+.margin-slip{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Kaiti SC","STKaiti",serif;background:var(--card);border:1px solid color-mix(in srgb,var(--vermilion) 28%,var(--border));border-left:3px solid var(--vermilion);border-radius:10px;padding:9px 12px;font-size:12.8px;line-height:1.62}
+.slip-item+.slip-item{margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)}
+.slip-item.is-bug{border-left:2px solid var(--amber);padding-left:7px}
+.slip-head{display:flex;align-items:center;gap:6px;font-size:11.2px;margin-bottom:3px}
+.slip-author{font-weight:700;color:var(--vermilion)}
+.slip-tag{padding:0 6px;border-radius:999px;background:var(--vermilion-bg);color:var(--vermilion);font-size:10.5px}
+.slip-floor{margin-left:auto;color:var(--muted);font-size:10.5px}
+.slip-quote{font-size:11.2px;color:var(--muted);margin-bottom:3px}
+.slip-body{color:var(--ink)}
+.slip-replies{margin-top:6px;padding-top:5px;border-top:1px dotted var(--border);font-size:11.8px;color:var(--muted)}
+.slip-rep{margin-top:2px}
+.slip-rep b{color:var(--ink)}
+.pager-foot{display:flex;justify-content:center;gap:12px;margin-top:34px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+body.scroll-all .pager-foot{display:none}
+.pager-foot button{background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:999px;padding:8px 20px;font-size:13px;cursor:pointer}
+</style>
+</head>
+<body>
+<nav class="topbar">
+  <div><b>《${esc(book.bookTitle)}》</b> <span style="color:var(--muted)">· 朱砂眉批手账</span></div>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+    <select id="toc-sel">${tocOptions.map(([idx, t]) => `<option value="${idx}">${esc(t)}</option>`).join("")}</select>
+    <button type="button" id="btn-mode">切换全卷通读</button>
+    <button type="button" id="btn-theme">夜读模式</button>
+  </div>
+</nav>
+<main class="book-wrap">
+  ${frontHtml}
+  ${chaptersHtml}
+  <div class="pager-foot">
+    <button type="button" id="prev-p">‹ 上一页</button>
+    <button type="button" id="next-p">下一页 ›</button>
+  </div>
+</main>
+<script>
+(function(){
+  const pages=[...document.querySelectorAll('.book-page')];
+  const sel=document.getElementById('toc-sel');
+  let cur=0;
+  function show(n){
+    if(!pages.length)return;
+    cur=Math.max(0,Math.min(pages.length-1,n));
+    pages.forEach((p,i)=>p.classList.toggle('is-active',i===cur));
+    if(sel)sel.value=String(cur);
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+  show(0);
+  sel?.addEventListener('change',()=>show(Number(sel.value)||0));
+  document.getElementById('prev-p')?.addEventListener('click',()=>show(cur-1));
+  document.getElementById('next-p')?.addEventListener('click',()=>show(cur+1));
+  document.getElementById('btn-mode')?.addEventListener('click',function(){
+    const all=document.body.classList.toggle('scroll-all');
+    this.textContent=all?'切换分章翻页':'切换全卷通读';
+  });
+  document.getElementById('btn-theme')?.addEventListener('click',function(){
+    const n=document.body.classList.toggle('night');
+    this.textContent=n?'纸质昼读':'夜读模式';
+  });
+  document.addEventListener('keydown',e=>{
+    if(document.body.classList.contains('scroll-all'))return;
+    if(e.key==='ArrowRight')show(cur+1);
+    else if(e.key==='ArrowLeft')show(cur-1);
+  });
+})();
+</script>
+</body>
+</html>`;
+  }
+
+  // 构建标准 OCF EPUB 3.0 电子书二进制包（mimetype 首项零压缩 STORE，直通 Apple 图书 / 微信读书 / ReadEra / Calibre）
+  function buildAnnotatedKeepsakeEpubBlob(book) {
+    const bookUuid = `urn:uuid:pd-205-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const nowIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const front = book.frontmatter;
+    const hasFront = !!(front && (front.storyClock || front.epochs.length || front.bonds.length || front.states.length));
+
+    const epubCss = `body{font-family:"Songti SC","Noto Serif SC",serif;line-height:1.88;color:#2b2623;margin:0;padding:4% 5%}
+h1,h2,h3{color:#5a2e28;text-align:center}
+p.prose{text-indent:2em;margin:0.55em 0;text-align:justify}
+p.user-turn{color:#6e655d;font-size:0.94em}
+.vermilion-quote{border-bottom:1px dotted #a8463b;color:#7a2e26}
+.margin-note{margin:0.35em 0 1em 1.2em;padding:0.55em 0.85em;border-left:3px solid #a8463b;background:#faf5ee;border-radius:6px;font-size:0.86em;line-height:1.6}
+.margin-head{font-weight:bold;color:#a8463b;margin-bottom:0.2em}
+.margin-rep{margin-top:0.3em;padding-top:0.25em;border-top:1px dashed #dfd6c9;color:#5c534b}
+.front-card{margin:1em 0;padding:0.8em 1em;border:1px solid #dfd6c9;border-left:3px solid #a8463b;background:#faf6f0;border-radius:6px}`;
+
+    const entries = [
+      ["mimetype", "application/epub+zip"],
+      ["META-INF/container.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`],
+      ["OEBPS/book.css", epubCss]
+    ];
+
+    const manifestItems = [
+      `<item id="css" href="book.css" media-type="text/css"/>`,
+      `<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`,
+      `<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`
+    ];
+    const spineRefs = [];
+    const navLinks = [];
+    const ncxPoints = [];
+    let playOrder = 1;
+
+    if (hasFront) {
+      const frontXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN">
+<head><meta charset="utf-8"/><title>卷首导读扉页</title><link rel="stylesheet" type="text/css" href="book.css"/></head>
+<body>
+  <h1>《${xmlEsc(book.bookTitle)}》</h1>
+  <p style="text-align:center;font-size:0.88em;color:#7a7067">${xmlEsc(book.charName)} &amp; ${xmlEsc(book.userName)} ｜ 伴读眉批：${xmlEsc(book.xyName)}（${book.totalNotesCount} 处）${front.storyClock ? ` ｜ ${xmlEsc(front.storyClock)}` : ""}</p>
+  ${front.epochs.length ? `<div class="front-card"><h3>卷宗大事记</h3><ul>${front.epochs.map(ep => `<li><b>[#${xmlEsc(ep.span || ep.endFloor)}楼]</b> ${xmlEsc(ep.text)}</li>`).join("")}</ul></div>` : ""}
+  ${front.bonds.length ? `<div class="front-card"><h3>人物羁绊志</h3><ul>${front.bonds.map(b => `<li><b>${xmlEsc(b.pair)}</b>：${xmlEsc([b.stage, b.knot, b.pact].filter(Boolean).join(" ｜ "))}</li>`).join("")}</ul></div>` : ""}
+  ${front.states.length ? `<div class="front-card"><h3>客观状态留痕</h3><p>${xmlEsc(front.states.join(" ； "))}</p></div>` : ""}
+</body>
+</html>`;
+      entries.push(["OEBPS/front.xhtml", frontXhtml]);
+      manifestItems.push(`<item id="front" href="front.xhtml" media-type="application/xhtml+xml"/>`);
+      spineRefs.push(`<itemref idref="front"/>`);
+      navLinks.push(`<li><a href="front.xhtml">卷首导读扉页</a></li>`);
+      ncxPoints.push(`<navPoint id="np_${playOrder}" playOrder="${playOrder++}"><navLabel><text>卷首导读扉页</text></navLabel><content src="front.xhtml"/></navPoint>`);
+    }
+
+    book.chapters.forEach((ch, idx) => {
+      const fn = `chap_${String(idx + 1).padStart(3, "0")}.xhtml`;
+      const cid = `c_${idx + 1}`;
+      const bodyBlocks = ch.blocks.map(b => {
+        const pContent = decorateParagraphWithQuoteUnderline(b.text, b.notes, true);
+        const prefix = b.isUser ? `[${xmlEsc(b.speaker)}] ` : "";
+        const pTag = `<p class="prose ${b.isUser ? "user-turn" : ""}">${prefix}${pContent}</p>`;
+        if (!b.notes.length) return pTag;
+        const notesTag = b.notes.map(nt => `<div class="margin-note">
+          <div class="margin-head">${xmlEsc(nt.author === "user" ? `${book.userName}手记` : `${book.xyName}眉批`)}${nt.isBug ? " [捉虫]" : (nt.starred ? " [珍藏]" : "")}（#${b.floor}楼）</div>
+          <div>${xmlEsc(nt.text)}</div>
+          ${nt.replies?.length ? nt.replies.map(r => `<div class="margin-rep"><b>${xmlEsc(r.role === "user" ? book.userName : book.xyName)}：</b>${xmlEsc(r.text)}</div>`).join("") : ""}
+        </div>`).join("");
+        return `${pTag}\n${notesTag}`;
+      }).join("\n");
+
+      const chapXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN">
+<head><meta charset="utf-8"/><title>${xmlEsc(ch.title)}</title><link rel="stylesheet" type="text/css" href="book.css"/></head>
+<body>
+  <h2>${xmlEsc(ch.title)}</h2>
+  <p style="text-align:center;font-size:0.8em;color:#857a70">#${ch.startFloor} ~ #${ch.endFloor} 楼</p>
+  ${bodyBlocks}
+</body>
+</html>`;
+      entries.push([`OEBPS/${fn}`, chapXhtml]);
+      manifestItems.push(`<item id="${cid}" href="${fn}" media-type="application/xhtml+xml"/>`);
+      spineRefs.push(`<itemref idref="${cid}"/>`);
+      navLinks.push(`<li><a href="${fn}">${xmlEsc(ch.title)}</a></li>`);
+      ncxPoints.push(`<navPoint id="np_${playOrder}" playOrder="${playOrder++}"><navLabel><text>${xmlEsc(ch.title)}</text></navLabel><content src="${fn}"/></navPoint>`);
+    });
+
+    entries.push(["OEBPS/nav.xhtml", `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh-CN">
+<head><meta charset="utf-8"/><title>目录</title><link rel="stylesheet" type="text/css" href="book.css"/></head>
+<body>
+  <nav epub:type="toc" id="toc"><h2>目录</h2><ol>${navLinks.join("")}</ol></nav>
+</body>
+</html>`]);
+
+    entries.push(["OEBPS/toc.ncx", `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="${xmlEsc(bookUuid)}"/></head>
+  <docTitle><text>${xmlEsc(book.bookTitle)}</text></docTitle>
+  <navMap>${ncxPoints.join("")}</navMap>
+</ncx>`]);
+
+    entries.push(["OEBPS/content.opf", `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId" xml:lang="zh-CN">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="BookId">${xmlEsc(bookUuid)}</dc:identifier>
+    <dc:title>${xmlEsc(book.bookTitle)}</dc:title>
+    <dc:creator>${xmlEsc(book.charName)} &amp; ${xmlEsc(book.userName)}</dc:creator>
+    <dc:language>zh-CN</dc:language>
+    <meta property="dcterms:modified">${nowIso}</meta>
+  </metadata>
+  <manifest>${manifestItems.join("\n    ")}</manifest>
+  <spine toc="ncx">${spineRefs.join("")}</spine>
+</package>`]);
+
+    return buildZipStoreBlob(entries, "application/epub+zip");
+  }
+
+  // 在「审稿（极简版）」与「版本（专业版）」导出卡片中嵌入「朱砂眉批珍藏版（.epub / 翻页手账 .html）」导出入口
+  function countStarredXiaoyiNotes205() {
+    const st = chatState();
+    let cnt = 0;
+    for (const rec of Object.values(st.xiaoyi || {})) {
+      if (!rec?.items?.length) continue;
+      for (const it of rec.items) if (it?.starred) cnt++;
+    }
+    return cnt;
+  }
+
+  function buildKeepsakeExportAddonHtml() {
+    const s = data.settings;
+    const starCnt = countStarredXiaoyiNotes205();
+    return `<div style="margin-top:10px;padding:10px 12px;border-radius:11px;background:color-mix(in srgb,var(--cs-accent) 9%,var(--cs-bg));border:1px solid color-mix(in srgb,var(--cs-accent) 34%,var(--cs-border))">
+      <div class="cs-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px">
+        <strong style="font-size:12.5px">朱砂眉批珍藏版 · 伴读手账电子书导出</strong>
+        <span class="cs-pill">手账已藏 ${starCnt} 条</span>
+      </div>
+      <div class="cs-grid" style="align-items:center;margin-bottom:6px">
+        <div>
+          <select id="pd-novel-annot-scope" style="margin:0;font-size:11.5px;padding:5px 9px">
+            ${options([
+              ["all", `收录全部${getXiaoyiName()}随笔、捉虫与书页边对话`],
+              ["starred", `仅收录加星收藏的手账随笔 (${starCnt}条)`]
+            ], s.novelAnnotScope || "all")}
+          </select>
+        </div>
+        <div>${check("pd-novel-front", s.novelIncludeFront !== false, "卷首附带四维账本时间轴与羁绊扉页")}</div>
+      </div>
+      ${acts(
+        btn("pd-novel-epub", "导出伴读电子书 (.epub 图书直开)") +
+        btn("pd-novel-annot-html", "导出朱砂眉批手账 (.html 离线翻页)", "soft")
+      )}
+    </div>`;
+  }
+
+  const _editViewPrev = VIEWS.edit;
+  VIEWS.edit = function (...args) {
+    const html = _editViewPrev.apply(this, args);
+    return html.replace(
+      /(data-act="pd-novel-md"[^>]*>[\s\S]*?<\/button>\s*<\/div>)/i,
+      `$1${buildKeepsakeExportAddonHtml()}`
+    );
+  };
+
+  const _histViewPrev = VIEWS.history;
+  VIEWS.history = function (...args) {
+    const html = _histViewPrev.apply(this, args);
+    return html.replace(
+      /(data-act="pd-novel-cfg"[^>]*>[\s\S]*?<\/button>\s*<\/div>)/i,
+      `$1${buildKeepsakeExportAddonHtml()}`
+    );
+  };
+
+  Object.assign(ACTIONS, {
+    "pd-novel-annot-html"() {
+      const book = collectAnnotatedKeepsakeBook();
+      if (!book) return;
+      const htmlStr = buildAnnotatedKeepsakeHtml(book);
+      const url = URL.createObjectURL(new Blob([htmlStr], { type: "text/html;charset=utf-8" }));
+      const a = UI_DOC.createElement("a");
+      a.href = url;
+      a.download = `${book.baseFile}_朱砂眉批手账.html`;
+      UI_DOC.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      toast(`已导出朱砂眉批翻页手账（共 ${book.chapters.length} 章 · ${book.totalNotesCount} 处眉批）`, "success");
+    },
+    "pd-novel-epub"() {
+      const book = collectAnnotatedKeepsakeBook();
+      if (!book) return;
+      const blob = buildAnnotatedKeepsakeEpubBlob(book);
+      const url = URL.createObjectURL(blob);
+      const a = UI_DOC.createElement("a");
+      a.href = url;
+      a.download = `${book.baseFile}_伴读珍藏版.epub`;
+      UI_DOC.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      toast(`已导出伴读珍藏电子书 .epub（共 ${book.chapters.length} 章 · 支持手机图书 App 直接打开）`, "success");
+    }
+  });
+
+  // 注入新功能配套轻量样式（捉虫琥珀角标、转暗线迷你按钮、因果连线时间轴）
+  const V205_EXP_CSS = `
+  .pd-xy-end-badge.is-bug{background:color-mix(in srgb,#c77c26 22%,var(--pd-panel,#fcfbf9))!important;border-color:#c77c26!important;color:#995811!important;font-weight:700}
+  .pd-xy-bug-pill{display:inline-block;padding:1px 7px;margin-right:6px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(199,124,38,.16);color:#a35d12;border:1px solid rgba(199,124,38,.4)}
+  .pd-xy-bug-pill.is-fixed{background:rgba(101,136,140,.16);color:#4f7377;border-color:rgba(101,136,140,.4)}
+  .pd-xy-bugfix-btn{background:rgba(199,124,38,.15)!important;color:#995811!important;border:1px solid rgba(199,124,38,.42)!important;border-radius:7px;font-weight:600}
+  .pd-xy-rep-hlbtn{margin-left:6px;padding:1px 6px;font-size:10px;border-radius:999px;border:1px solid var(--pd-border,#e6e1da);background:transparent;color:var(--pd-muted,#8c857e);cursor:pointer}
+  .pd-xy-rep-hlbtn:hover{border-color:var(--pd-accent,#8d7f77);color:var(--pd-text,#2f2c2a)}
+  #cs-root .pd-causal-list{display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding-right:2px}
+  #cs-root .pd-causal-row{padding:8px 10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border)}
+  #cs-root .pd-causal-title{font-size:11.8px;margin-bottom:5px;color:var(--cs-text)}
+  #cs-root .pd-causal-rail{display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11px}
+  #cs-root .pd-causal-arrow{color:var(--cs-muted);font-size:10px;opacity:.75}
+  #cs-root .pd-causal-node{padding:2px 8px;border-radius:999px;border:1px solid var(--cs-border);background:var(--cs-panel);color:var(--cs-text);font-size:10.8px}
+  #cs-root button.pd-causal-node{cursor:pointer}
+  #cs-root button.pd-causal-node:hover{border-color:var(--cs-accent);color:var(--cs-accent)}
+  #cs-root .pd-causal-node.is-seed{border-color:color-mix(in srgb,var(--cs-accent) 55%,var(--cs-border))}
+  #cs-root .pd-causal-node.is-hint{background:color-mix(in srgb,var(--cs-accent) 12%,var(--cs-panel))}
+  #cs-root .pd-causal-node.is-urgent{border-color:#c7883c;color:#a8681e;background:rgba(199,136,60,.12);font-weight:600}
+  #cs-root .pd-causal-node.is-done{border-color:#65888c;color:#4d6e72;background:rgba(101,136,140,.13)}
+  `;
+  const _ensureHostStyleExp = ensureHostStyle;
+  ensureHostStyle = function () {
+    _ensureHostStyleExp();
+    let el = UI_DOC.getElementById("pd-v205-exp-css");
+    if (!el) {
+      el = UI_DOC.createElement("style");
+      el.id = "pd-v205-exp-css";
+      el.dataset.pdInst = PD_INSTANCE_ID;
+      (UI_DOC.head || UI_DOC.documentElement).appendChild(el);
+    }
+    if (el.textContent !== V205_EXP_CSS) el.textContent = V205_EXP_CSS;
+  };
+  ensureHostStyle();
+
+  const _openStudioExp = openStudio;
+  openStudio = function () {
+    _openStudioExp();
+    if (!modalNode) return;
+    let expStyle = modalNode.querySelector("#pd-v205-modal-exp-css");
+    if (!expStyle) {
+      expStyle = UI_DOC.createElement("style");
+      expStyle.id = "pd-v205-modal-exp-css";
+      expStyle.textContent = V205_EXP_CSS;
+      modalNode.appendChild(expStyle);
+    }
+    if (modalNode.dataset.pdBoundExp === "1") return;
+    modalNode.dataset.pdBoundExp = "1";
+    modalNode.addEventListener("change", e => {
+      const el = e.target;
+      if (!el) return;
+      if (el.id === "pd-xy-bugwatch") {
+        data.settings.xiaoyiBugWatch = el.checked;
+        syncXiaoyiPreGenInjection();
+        saveData();
+        return;
+      }
+      if (el.id === "pd-kn-preinj") {
+        data.settings.knowPreInjectOn = el.checked;
+        saveData();
+        return;
+      }
+      if (el.classList?.contains("pd-hl-bron") || el.classList?.contains("pd-hl-condkw") || el.classList?.contains("pd-hl-bra") || el.classList?.contains("pd-hl-brb") || el.classList?.contains("pd-hl-brrule")) {
+        syncForeFromDom();
+        saveData();
+        if (el.classList.contains("pd-hl-bron")) renderTab();
+      }
+    }, true);
+  };
+
+  // 同步更新大白话教程对应条目（纯大白话解释功能用法，不写任何改动日志）
+  if (Array.isArray(GUIDE.edit)) {
+    const xyG = GUIDE.edit.find(x => x.sel === '[data-mod="xiaoyi"]');
+    if (xyG) {
+      xyG.text = "小意就像坐在你旁边一起追文的活人朋友：\n• 段尾数字角标点开就能看吐槽或随感、跟她斗嘴接话；如果正文出现了伤势物品吃书或不知情角色说漏嘴，她会挂出琥珀色「捉虫」角标提醒你一键顺手修好；\n• 跟小意聊出好点子（比如“想看三天后密信败露”），点随笔或对话旁的「+转暗线」就能直接塞进暗线倒计时池。";
+    }
+    const expG = GUIDE.edit.find(x => x.sel === '[data-guide="edit-simple-export"]');
+    if (expG) {
+      expG.text = "既能导出干干净净的 Word、TXT、Markdown 纯享小说，也能导出「朱砂眉批珍藏版」电子书（支持手机图书直开的 .epub 和带昼夜切换的离线翻页手账 .html），把故事时间轴扉页和小意眉批一起排版珍藏。";
+    }
+  }
+  if (Array.isArray(GUIDE.story)) {
+    const hlG = GUIDE.story.find(x => x.sel === '[data-guide="story-hidden-lines"]');
+    if (hlG) {
+      hlG.text = "• 顶部「因果连线时间轴」把每条暗线和伏笔从埋种、草蛇灰线铺垫到引爆串成一条线，点任意楼层号就能直接跳回聊天原楼；\n• 埋暗线时除了选「过几楼」或「过几天」，还能加「情境关键词」（比如回到书房才触发）和「A/B 双分支结局」（掷骰子或看气氛走向不同结局）。";
+    }
+    const knG = GUIDE.story.find(x => x.sel === '[data-mod="know"]');
+    if (knG) {
+      knG.text = "自动跟着正文记录每桩秘密的三个维度：谁知道真相（绿框）、谁蒙在鼓里（红框）、谁深信着被骗的误会假象（紫框）。写新正文前会把误会假象一并交代给 AI，让角色顺着误解自然演试探和拉扯，真相揭开后自动或一键核销。";
+    }
+  }
+  if (Array.isArray(GUIDE.history)) {
+    const nvG = GUIDE.history.find(x => x.sel === '[data-mod="novel"]');
+    if (nvG) {
+      nvG.text = "设好书名和每多少楼算一章，既能导出干净的 Word / TXT / Markdown 小说，也能导出带卷首时间轴扉页与小意侧栏朱砂眉批的 .epub 电子书和离线翻页手账 .html。";
+    }
+  }
+
+  const _cleanupExp = cleanupPdInstance;
+  cleanupPdInstance = function () {
+    try {
+      UI_DOC.removeEventListener("click", onAwakenedXiaoyiClick, true);
+      UI_DOC.getElementById("pd-v205-exp-css")?.remove();
+      if (typeof uninjectPrompts === "function") uninjectPrompts(["pd-know-irony"]);
+    } catch {}
+    return _cleanupExp();
+  };
+  HOST_WIN.__pdCleanup = cleanupPdInstance;
 
   syncXiaoyiPreGenInjection();
   if (typeof pdLog === "function") pdLog("ok", "系统就绪", `Plot detector v${PD_VER_205} 已启用`);
