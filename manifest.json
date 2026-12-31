@@ -5,9 +5,8 @@
   "optional": [],
   "js": "index.js",
   "css": "style.css",
-  "generate_interceptor": "PlotDetector_InterceptGeneration",
   "author": "Rae",
-  "version": "2.0.5",
+  "version": "2.2.0",
   "homePage": "https://github.com/your-username/ST-Plot-Detector",
   "auto_update": true
 }

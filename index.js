@@ -405,10 +405,6 @@
   eventOn(tavern_events.GENERATION_STOPPED, _clearNativeOncePrompts);
   eventOn(tavern_events.MESSAGE_RECEIVED, _clearNativeOncePrompts);
 
-  _g.PlotDetector_InterceptGeneration = async function (_chat, _contextSize, _abort, type) {
-    if (type === "quiet" || type === "impersonate") return;
-  };
-
   async function generateRaw(req = {}) {
     if (typeof _g.generateRaw === "function") return _g.generateRaw(req);
     if (typeof _TH?.generateRaw === "function") return _TH.generateRaw(req);
@@ -492,8 +488,10 @@
     } else {
       tryMount();
       setTimeout(tryMount, 1000);
+      setTimeout(tryMount, 2800);
     }
   }
+  eventOn("app_ready", _mountNativeExtensionEntries);
 
 /**
  * Plot detector
@@ -505,7 +503,7 @@
 
 const CFG = {
   API: { useCurrentAPI: true, apiurl: "", key: "", model: "", source: "openai", temperature: 0.2, max_tokens: 8192 },
-  AUTO_CHECK: true, CONTEXT_MESSAGES: 24, MAX_CONTEXT_LENGTH: 200000, MIN_TEXT_LENGTH: 80,
+  MIN_TEXT_LENGTH: 80,
 };
 const BTN_OPEN = "Plot detector";
 const STORE_KEY = "context_studio_v2";
@@ -563,7 +561,7 @@ const DEFAULT_DATA = {
     xiaoyiAuto: true, xiaoyiAutoMode: "follow", xiaoyiName: "小意", xiaoyiMode: "roast", xiaoyiFold: "teaser", xiaoyiDensity: "pick", xiaoyiUseCtx: true, xiaoyiUseCard: true, xiaoyiPrompt: "",
     dictOnlineOn: true, dictAiMode: "manual",
     loreTargetBook: "", loreEntryName: "[PlotDetector] 阶段剧情纪要", loreStrategy: "constant", lorePosType: "before_character_definition", loreDepth: 4, loreMaxChars: 50000,
-    vecEngine: "local", vecChannelId: "current", vecModel: "text-embedding-3-small", vecDim: 0, vecBatchSize: 20, vecScope: "both",
+    vecEngine: "local", vecModel: "text-embedding-3-small", vecDim: 0, vecBatchSize: 20, vecScope: "both",
     vecInheritCharChats: true, vecInheritScope: "both", vecOldChatWeight: 0.94, vecAutoVaultOn: true,
     vecQueryMode: "local_entity", vecQueryPrompt: "",
     vecRerankMode: "local_hybrid", vecRerankModel: "BAAI/bge-reranker-v2-m3", vecAlphaSemantic: 0.65, vecTimeDecay: 0.08,
@@ -1540,35 +1538,7 @@ function sanitizeProtectList(protect) {
   return [...new Set((protect || []).map(s => String(s ?? "").trim()).filter(Boolean))]
     .sort((a, b) => b.length - a.length);
 }
-function outsideProtected(text, protect, fn, skipQuotes = false) {
-  const parts = sanitizeProtectList(protect).map(reEsc);
-  parts.push("⟦P\\d+⟧");
-  if (skipQuotes) parts.push("“[^”\\n]{1,2000}”", "「[^」\\n]{1,2000}」", "『[^』\\n]{1,2000}』", "\"[^\"\\n]{1,2000}\"");
-  const re = new RegExp(`(${parts.join("|")})`, "g");
-  return String(text).split(re).map((part, i) => i % 2 ? part : fn(part)).join("");
-}
-function localPreClean(text, protect = []) {
-  const { out: masked, tokens } = maskStructures(text);
-  const cleaned = outsideProtected(masked, protect, part =>
-    part.replace(/[\u200b-\u200d\ufeff]/g, "")
-        .replace(/[？?]{3,}/g, "？？")
-        .replace(/[！!]{3,}/g, "！！")
-        .replace(/。{3,}/g, "……")
-        .replace(/…{3,}/g, "……")
-        .replace(/—{3,}/g, "——"),
-    false
-).replace(/\n{3,}/g, "\n\n");
-  return unmask(cleaned, tokens, masked) ?? text;
-}
-function hits(text, words, protect) {
-  let rest = String(text || "").replace(/⟦P\d+⟧/g, "\n");
-  for (const p of sanitizeProtectList(protect)) rest = rest.split(p).join("\n");
-  const restNoQuote = rest.replace(DIALOGUE_RE, "\n");
-  return (words || []).filter(w => {
-    const target = isNarrOnlyRule(w) ? restNoQuote : rest;
-    return matchBanRule(target, w);
-  });
-}
+let outsideProtected = (t, _p, fn) => fn(String(t ?? "")), localPreClean = t => t, hits = () => [];
 const count = (t, w) => t.split(w).length - 1;
 
 // -------- 重复热区（本地统计，不消耗 API，支持中英双语智能停用词过滤与英文词干归并） --------
@@ -2609,28 +2579,7 @@ function buildMemSystemPrompt() {
 }
 
 // 阶段一：提取楼层内摘要标签并完整保留到「多层楼层原摘要池」(st.floorSummaries)，绝不直接覆盖或裸推世界书
-function extractFloorSummariesPool(upto, forceRescan = false) {
-  const st = chatState();
-  if (st.lastExtractFloor > upto && !forceRescan) {
-    st.floorSummaries = st.floorSummaries.filter(e => e.floor <= upto);
-    st.lastExtractFloor = upto;
-  }
-  const tagRules = parseTagMappings();
-  if (!tagRules.length) throw new Error("请先填写要提取的楼层摘要标签（如 summary, 摘要）");
-  const start = forceRescan ? 0 : Math.max(0, st.lastExtractFloor + 1);
-  if (upto < start) return 0;
-  const msgs = messagesBetween(start, upto).filter(m => m.role === "assistant");
-  if (!msgs.length) return 0;
-  const extracted = msgs.flatMap(m => extractSummariesFromMsg(m, tagRules));
-  st.lastExtractFloor = Math.max(st.lastExtractFloor, upto);
-  if (!extracted.length) { saveData(); return -1; }
-  const { all, count } = mergeFloorSummaryItems(st.floorSummaries, extracted);
-  st.floorSummaries = all;
-  if (typeof syncLocalVectorsQuick === "function") tryCall(() => syncLocalVectorsQuick(), null);
-  saveData();
-  return count;
-}
-
+let extractFloorSummariesPool = () => 0;
 async function parseAISummaryOutput(outText, fallbackFloor, defaultSpan = "") {
   const types = getMemTypes();
   const defaultType = types[0] || "摘要";
@@ -4668,10 +4617,6 @@ async function onChange(e) {
   for (const file of [...(input.files || [])]) {
     try {
       const ext = (file.name.split(".").pop() || "").toLowerCase();
-      if (input.id === "cs-config-file" && ext === "png") {
-        await importRecipePngFile(file);
-        continue;
-      }
       const raw = await readFile(file);
       if (input.id === "cs-mem-prompt-file") {
         let txt = raw.trim();
@@ -4769,16 +4714,6 @@ let checkSubTab = "lens";
 let settingsSubTab = "proof";
 let profileFormDraft = null;
 const VIEWS = {
-  home() {
-    const plan = resolvePlan(), s = data.stats, n = detectConflicts(plan).length;
-    const stat = (title, value, note) => `<div class="cs-card"><div class="cs-muted">${title}</div><div class="cs-stat">${value}</div><div class="cs-muted">${note}</div></div>`;
-    return card(`当前方案：${esc(plan.name)}`, `<p class="cs-muted">角色：${esc(currentCharacter() || "未识别")}　文风：${esc(plan.style?.name || "未启用")}　强度：${LEVELS[plan.intensity][0]}</p>
-      ${acts(btn("toggle-auto", data.autoCheck ? "关闭自动校对" : "开启自动校对", "soft") + btn("check-now", "校对最新正文") + btn("full-check", "综合检查", "line") + btn("undo", "撤销上次修订", "line"))}
-      ${pending ? `<p class="cs-muted">后台任务进行中：${pending}</p>` : ""}`, "home-plan")
-    + `<div class="cs-grid cs-stats" data-guide="home-stats" style="margin-bottom:12px">${stat("API 调用", s.calls, `失败 ${s.failed} 次`)}${stat("调用成功率", s.calls ? `${Math.round((s.calls - s.failed) * 100 / s.calls)}%` : "—", `成功 ${Math.max(0, s.calls - s.failed)} 次`)}${stat("输入 Token（估）", s.input.toLocaleString(), "累计")}${stat("输出 Token（估）", s.output.toLocaleString(), "累计")}</div>`
-    + (n ? card("规则冲突", `<p class="cs-muted">发现 ${n} 处，请看「体检」。</p>`, "home-conflict") : "")
-    + card("最近调用", `<p class="cs-muted">${(s.log || []).slice(-6).reverse().map(x => `${new Date(x.at).toLocaleTimeString()} [${esc(x.ch || "主API")}] ${esc(x.kind)} ${Number(x.input)||0}/${Number(x.output)||0} ${x.ok ? "" : "失败"}`).join("<br>") || "暂无"}</p>${acts(btn("stats-reset", "清零统计", "line"))}`, "home-log");
-  },
   plan() {
     const char = currentCharacter(), worlds = currentWorlds();
     const extraBinds = [];
@@ -5162,19 +5097,6 @@ const VIEWS = {
     + (typeof renderOmniMemoryLedgerCard === "function" ? renderOmniMemoryLedgerCard(false) : "")
     + card("阶段综合检查报告（多楼层连续性与重复诊断）", `<p class="cs-report">${esc(st.report || "暂无阶段体检报告。点击下方按钮可扫描近期多楼层的剧情套路重复、人物人设偏离与时间线矛盾，并在校对最新楼时自动参照。")}</p>${acts(btn("full-check", "立即执行阶段综合检查", "soft") + (st.report ? btn("pd-report-clear", "清空报告", "line") : ""))}`, "story-report");
   },
-  insight() {
-    const curScope = data.settings.hotLangScope || "all";
-    const id = typeof targetFloorId === "function" ? targetFloorId() : lastAssistantId(), h = recentHotspots(id, clamp(data.settings.contextMessages, 1, 500, 12), curScope), list = detectConflicts();
-    const bars = a => a.length ? a.map(([k, v]) => `<div class="cs-bar"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(k)}">${esc(k)}</span><i style="width:${Math.round(v / a[0][1] * 100)}%"></i><b>${v}</b></div>`).join("") : `<p class="cs-muted">暂无明显重复</p>`;
-    const scopeChips = `<div class="pd-chip-bar" style="margin:0 0 8px">
-      <span class="cs-muted">统计语种（已自动过滤中英虚词/冠词/代词并归并英文词形）：</span>
-      ${[["all","中英全部"],["zh","仅看中文"],["en","仅看英文"]].map(([k, label]) =>
-        `<button type="button" class="pd-chip ${curScope === k ? "on" : ""}" data-act="pd-hot-scope" data-id="${k}">${label}</button>`
-).join("")}
-    </div>`;
-    return card("高频词汇", scopeChips + bars(h.words), "check-hot-words") + card("句式", bars(h.patterns), "check-hot-patterns") + card("重复句首", bars(h.openings), "check-hot-openings") + card("描写类型", bars(h.types), "check-hot-types")
-    + card("冲突检测", `<p class="cs-report">${esc(list.join("\n") || "字面规则未发现冲突")}</p>${acts(btn("conflict-ai", conflictAiBusy ? "AI 正在检查语义冲突…" : "AI 语义检查（消耗 API）", "soft") + (chatState().conflict ? btn("pd-conflict-clear", "清空 AI 检查结果", "line") : ""))}${conflictAiBusy ? `<p class="cs-muted" style="margin-top:8px;color:var(--cs-accent);font-weight:600">AI 正在比对文风、禁词与禁令语义条款之间的潜在冲突…</p>` : ""}${chatState().conflict ? `<div style="margin-top:8px;padding:10px 12px;border-radius:11px;background:var(--cs-bg);border:1px solid var(--cs-border)"><div class="cs-muted" style="margin-bottom:4px;font-weight:600">AI 语义冲突检查结论${chatState().conflictAt ? `（${new Date(chatState().conflictAt).toLocaleTimeString()}）` : ""}：</div><p class="cs-report" style="margin:0">${esc(chatState().conflict)}</p></div>` : ""}`, "check-conflict");
-  },
   history() {
     const allList = loadHistory().filter(x => x.chat === chatKey()).reverse();
     if (!allList.length) {
@@ -5212,25 +5134,6 @@ const VIEWS = {
         btn("pd-hist-copy", "复制修订后", "line", v.vid)
 )}</div>`).join("");
   },
-  settings() {
-    const s = data.settings, names = { bg:"背景", panel:"卡片", text:"正文", muted:"辅助文字", accent:"强调", active:"选中标签", activeText:"选中文字", border:"边框" };
-    return card("校对", `<label>默认强度</label><select id="cs-level">${options(intensityList, s.intensity)}</select>${field("cs-context","上下文消息数",s.contextMessages,"number")}${field("cs-maxchars","上下文最大字符",s.maxContextChars,"number")}${field("cs-maxstyle","文风最大字符",s.maxStyleChars,"number")}
-      <label>附加校对补充指令（选填；在不改动文风原稿的前提下，额外追加给校对模型的审稿要求）</label>
-      <textarea id="cs-proof-extra" style="min-height:76px" placeholder="留空则不额外追加；可随时填写针对当前剧情或人称视角的临时校对要求…">${esc(s.proofExtraPrompt || "")}</textarea>
-      ${acts(btn("pick", "导入补充指令 (.docx/.txt/.md/.json)", "line", "pd-proof-extra-file") + (s.proofExtraPrompt ? btn("pd-proof-extra-clear", "清空补充指令", "danger") : ""))}${file("pd-proof-extra-file", ".docx,.txt,.md,.json")}`, "set-proof")
-    + card("定时校对与记忆", check("cs-periodic", s.periodicOn, "定时综合检查") + field("cs-pevery","每隔多少楼层",s.periodicEvery,"number") + check("cs-memon", s.memoryOn, "校对时参考剧情记忆") + check("cs-memauto", s.memoryAuto, "自动提炼记忆（消耗 API）") + field("cs-mevery","每隔多少楼层提炼",s.memoryEvery,"number"), "set-timer")
-    + `<div id="pd-api-hub-slot"></div>`
-    + `<div id="pd-skin-preset-slot"></div>`
-    + card("界面配色与美化导入", `<p class="cs-muted" style="margin:0 0 10px">点击色块打开调色板或直接输入 #十六进制色号，界面与聊天区挂件均会<b>实时变色并自动保存</b>；也可直接导入外部 <code>.css / .json</code> 界面美化文件。</p>
-      <div class="cs-grid">${Object.keys(DEFAULT_THEME).map(k => colorField(k, names[k], s.theme?.[k] || DEFAULT_THEME[k])).join("")}</div>
-      ${acts(
-        btn("pick", "导入界面美化 (.css/.json)", "soft", "cs-skin-file") +
-        btn("pd-theme-reset", "恢复默认亚麻配色", "line") +
-        (s.importedCss ? btn("pd-skin-clear", "清除已导入的外部 CSS 皮肤", "danger") : "")
-)}${file("cs-skin-file", ".css,.json")}`, "set-color")
-    + `<div id="pd-recipe-sync-slot"></div>`
-    + `<div class="cs-actions" data-guide="set-footer">${btn("settings-save", "保存设置") + btn("export", "导出配置", "line") + btn("pick", "导入配置", "line", "cs-config-file")}</div>` + file("cs-config-file", ".json,.png");
-  }
 };
 function renderTab() {
   const root = modalNode?.querySelector("#cs-content"); if (!root) return;
@@ -5244,7 +5147,6 @@ const FLAGS = [
 ["steal","抢话警报（每楼调用 API）",0],["know","知情矩阵",1],["fore","伏笔账本",1],["recap","前情提要",1],["novel","章节导出",1],
 ["smell","AI 味体检",1],["arena","回复擂台",1],["wanted","禁词通缉榜",1]];
 const F = k => data.settings.flags?.[k] ?? !!FLAGS.find(f => f[0] === k)?.[2];
-const DOG = `<svg viewBox="0 0 180 80" width="132" height="59" role="img" aria-label="拿放大镜的线条腊肠犬" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M14 30Q18 46 30 44H100Q104 30 112 24Q124 12 138 22L162 34Q166 42 154 43L132 42Q130 56 118 60V70H110V60H48V70H40V59Q27 55 30 44"/><path d="M122 22Q112 30 116 44Q126 46 128 28M108 22Q122 4 142 20L150 20M58 60V70H66V60M98 60V70H106"/><circle cx="141" cy="29" r="1.6"/><circle cx="163" cy="36" r="2.5"/><circle cx="166" cy="62" r="9"/><path d="M159 56L148 45"/></svg>`;
 const AI = {
  dice:["剧情骰子","给出三个不同方向的下一步剧情走向，避开已用过的套路，每个一行、不超过50字，不编号。"],
  know:["知情矩阵","依据正文逐项维护关键秘密/情报的知情边界。输出每条信息的内容、明确知情者、明确不知情者、信息来源楼层及证据；区分明确知道、合理推测、仅有机会得知，禁止把在场/听说/猜测直接等同于确认知情。没有证据时标注未确认，不得补造。"],
@@ -5252,18 +5154,6 @@ const AI = {
 
  recap:["前情提要","用不超过250字说明上次讲到哪、当前处境和未决事项。"]
 };
-async function runTool(k) {
-  const id = lastAssistantId(); if (id < 0) return toast("还没有可分析的正文","warning");
-  const key = chatKey(), st = chatState();
-  const customRule = typeof getToolCustomRule === "function" ? getToolCustomRule(k) : "";
-  const sysPrompt = `你是长篇互动叙事分析员。只依据给出的内容。${AI[k][1]}${customRule ? `
-【附加规则】${customRule}` : ""}`;
-  const out = cleanAnalysisAnswer(await callAI(sysPrompt, `【记忆】\n${memoryText(st.memory).slice(-3000)}\n【已有记录】\n${(st.tools?.[k]||"").slice(-2000)}\n【近期楼层】\n${transcript(messagesBetween(id-39,id)).slice(-20000)}`, AI[k][0]));
-  if (chatKey() !== key) return;
-  st.tools = { ...st.tools, [k]: out.trim() }; saveData();
-  toast(`${AI[k][0]}已生成并更新`, "success");
-}
-
 function buildStyleGenerationDirective() {
   const plan = resolvePlan();
   if (!plan.style?.content) return "";
@@ -5448,7 +5338,6 @@ resolvePlan = () => {
 };
 recordVersion = (...a) => F("versions") ? o.recordVersion(...a) : true;
 detectConflicts = (...a) => F("conflict") ? o.detectConflicts(...a) : [];
-callAI = (...a) => o.callAI(...a);
 function insertBeforeOutputDirective(basePrompt, extraLines) {
   if (!extraLines?.length) return basePrompt;
   const block = extraLines.join("\n");
@@ -5589,65 +5478,14 @@ const line = v => {
   if (!clean.length) return `<svg viewBox="0 0 300 100" width="100%"><line x1="0" y1="50" x2="300" y2="50" stroke="var(--cs-border)" stroke-dasharray="4,4"/></svg>`;
   return `<svg viewBox="0 0 300 100" width="100%"><polyline fill="none" stroke="var(--cs-accent)" stroke-width="2" points="${clean.map((n, i) => `${clean.length > 1 ? (i * 300 / (clean.length - 1)).toFixed(1) : 150},${100 - n}`).join(" ")}"/></svg>`;
 };
-TABS.push(["tools","工具箱"],["flags","开关"]);
-VIEWS.flags = () => card("功能开关", `<p class="cs-muted">点一下即生效。自动校对、定时检查、剧情记忆在设置页。</p>` + FLAGS.map(([k,n]) => `<label class="cs-switch"><input type="checkbox" class="pd-flag" data-k="${k}" ${F(k)?"checked":""}> ${n}</label>`).join(""));
-VIEWS.tools = () => {
-  const st = chatState(), id = typeof targetFloorId === "function" ? targetFloorId() : lastAssistantId(), out = [];
-  if (S("diff") || S("approve")) {
-    const p = pendList(), chatHist = loadHistory().filter(x=>x.chat===chatKey());
-    const v = chatHist.filter(x => x.id === id).pop() || chatHist.pop();
-    if (v && F("diff") && !p.length) out.push(card(`修订对比（#${v.id} 楼 · ${esc(v.source)}）`, `<div class="cs-report">${diffHtml(v.before,v.after)}</div>`, "edit-diff"));
-  }
-  if (S("select") && id >= 0) out.push(card("划词处理", `<p class="cs-muted">在下框选中一段再点按钮</p><textarea id="pd-sel">${esc(msgText(getChatMessages(id)[0]))}</textarea>${acts(["换个说法","压缩","扩写感官"].map(n=>btn("pd-select",n,"soft",n)).join(""))}`));
-  for (const [k,[n]] of Object.entries(AI)) if (S(k)) {
-    const text = st.tools?.[k] || "";
-    let extra = "";
-    if (k === "dice") extra = acts(text.split("\n").filter(Boolean).slice(0,3).map(s=>btn("pd-pick",esc(s),"line",s)).join(""));
-
-    out.push(card(n, `${k==="dice"?extra:`<p class="cs-report">${esc(text)}</p>${extra}`}${acts(btn("pd-run","生成","soft",k))}`));
-  }
-  if (S("smell")) {
-    const m = messagesBetween(id-40,id).filter(x=>x.role==="assistant"), s = m.map(x=>smell(msgText(x))), by = {};
-    m.forEach((x,i) => { const k = x.extra?.model; if (k) (by[k] ||= []).push(s[i]); });
-    out.push(card("AI 味体检", `${line(s)}<p class="cs-muted">最新 ${s.at(-1) ?? "-"} 分，越高套话越多。${Object.entries(by).map(([k,v])=>`${esc(k)} 均分 ${Math.round(v.reduce((a,b)=>a+b)/v.length)}`).join("；")}</p>`));
-  }
-  if (S("arena") && id >= 0) {
-    const sw = getChatMessages(id,{include_swipes:true})[0]?.swipes || [];
-    const rank = sw.map((t,i)=>[i+1,smell(t)]).sort((a,b)=>a[1]-b[1]);
-    out.push(card("回复擂台", `<p class="cs-report">${sw.length>1 ? `推荐第 ${rank[0][0]} 个（套话最少）\n` + rank.map(r=>`第${r[0]}个：${r[1]} 分`).join("\n") : "当前楼层需要至少两个 swipe"}</p>${sw.length>1?acts(btn("pd-arena", arenaAiBusy ? "AI 正在评比…" : "AI 评文风贴合","soft"))+`${arenaAiBusy ? `<p class="cs-muted" style="margin-top:8px;color:var(--cs-accent)">AI 正在比对各 Swipe 与当前文风的贴合度…</p>` : ""}${st.arena ? `<div style="margin-top:8px;padding:10px 12px;border-radius:11px;background:var(--cs-bg);border:1px solid var(--cs-border)"><div class="cs-muted" style="margin-bottom:4px;font-weight:600">AI 擂台点评：</div><p class="cs-report" style="margin:0">${esc(st.arena)}</p></div>` : ""}`:""}`));
-  }
-  if (S("wanted")) { const wEntries = Object.entries(data.wanted||{}).sort((a,b)=>b[1]-a[1]); out.push(card("禁词通缉榜", `<p class="cs-report">${wEntries.slice(0,12).map(([w,n])=>`${n>9?"头号惯犯":n>3?"屡教不改":"初犯"}　${esc(w)}　${n} 次`).join("\n") || "暂无记录"}</p>${wEntries.length ? acts(btn("pd-wanted-clear", "清零通缉榜", "line")) : ""}`)); }
-  if (S("novel")) {
-    const ns = data.settings;
-    out.push(card("章节导出 (Word .docx)", `
-      <label>文档书名标题（可留空；填写后在 Word 首页居中排印书名并用作文件名）</label>
-      <input id="pd-novel-title" type="text" value="${esc(ns.novelTitle ?? "")}" placeholder="例如：唐风录·第一卷（留空则直接从第 1 章开始）">
-      <div class="cs-grid" style="margin-top:6px">
-        <div><label>导出楼层范围</label><select id="pd-novel-scope">${options([["assistant","仅导出 AI 正文（纯享阅读版）"],["both","包含 AI 正文与用户楼层"]], ns.novelScope || "assistant")}</select></div>
-        <div>${field("pd-size","每章楼层数", ns.novelSize || 20,"number")}</div>
-      </div>
-      <label>导出时额外剥离的标签块（逗号分隔，自动移除 &lt;标签&gt;…&lt;/标签&gt;、折叠摘要块与 [标签]…[/标签]）</label>
-      <input id="pd-novel-striptags" type="text" value="${esc(ns.novelStripTags ?? "summary, 摘要, options, 选项")}" placeholder="例如：summary, 摘要, options, 选项">
-      <label>导出时额外剔除的段落 / 行规则（支持前缀关键词或 /正则/，逗号或换行分隔，可留空）</label>
-      <textarea id="pd-novel-striplines" style="min-height:60px" placeholder="例如：/^[【\\[]?(选项|行动建议)/, /^\\d+\\.\\s*\\[?/（留空则不额外剔除行）">${esc(ns.novelStripLines ?? "")}</textarea>
-      ${acts(btn("pd-novel","导出 DOCX") + btn("pd-novel-cfg","仅保存导出设置","soft"))}`));
-  }
-  return out.join("") || `<div class="cs-empty">请在“开关”页打开功能</div>`;
-};
+function renderLastDiffCard() {
+  if (!F("diff")) return "";
+  const id = typeof targetFloorId === "function" ? targetFloorId() : lastAssistantId();
+  const p = pendList(), chatHist = loadHistory().filter(x => x.chat === chatKey());
+  const v = chatHist.filter(x => x.id === id).pop() || chatHist.pop();
+  return (v && !p.length) ? card(`修订对比（#${v.id} 楼 · ${esc(v.source)}）`, `<div class="cs-report">${diffHtml(v.before, v.after)}</div>`, "edit-diff") : "";
+}
 Object.assign(ACTIONS, {
-  "pd-run"(k) { toast("生成中"); enqueue(AI[k][0], async () => { await runTool(k); if (activeTab!=="settings") renderTab(); }); },
-  "pd-pick"(s) { inject("pd-dice", `[下一步剧情走向] ${s}`, true); toast("已注入下一轮","success"); },
-  "pd-select"(mode) {
-    const box = q("#pd-sel"), id = lastAssistantId(), full = msgText(getChatMessages(id)[0]);
-    const a = box.selectionStart, b = box.selectionEnd, key = chatKey();
-    if (a === b || box.value !== full) return toast("请先选中一段原文","warning");
-    const { out, tokens } = maskStructures(full.slice(a,b));
-    enqueue(mode, async () => {
-      const r = unmask(cleanAnswer(await callAI(`对用户给出的片段做“${mode}”。不改事实、不新增剧情，占位符原样保留，只输出结果。`, out, mode)), tokens, out);
-      if (r === null) throw new Error("结构被改动");
-      if (chatKey() === key) await writeBack(id, full, full.slice(0,a)+r+full.slice(b), mode);
-    });
-  },
   "pd-arena"() {
     if (arenaAiBusy) return toast("AI 回复擂台评比正在进行中", "info");
     const tid = typeof targetFloorId === "function" ? targetFloorId() : lastAssistantId();
@@ -5666,17 +5504,8 @@ Object.assign(ACTIONS, {
         if (modalNode && activeTab !== "settings") renderTab();
       }
     });
-  },
-  "pd-novel"() {
-    const size = clamp(q("#pd-size").value,1,500,20), msgs = messagesBetween(0,getLastMessageId());
-    let md = "", last = -1;
-    for (const m of msgs) { const c = Math.floor(m.message_id/size); if (c!==last) md += `\n# 第 ${(last=c)+1} 章\n\n`; md += prose(msgText(m)).trim() + "\n\n"; }
-    const url = URL.createObjectURL(new Blob([md],{type:"text/markdown"})), el = UI_DOC.createElement("a");
-    el.href = url; el.download = "章节导出.md"; UI_DOC.body.appendChild(el); el.click(); el.remove(); URL.revokeObjectURL(url);
   }
 });
-const home = VIEWS.home;
-VIEWS.home = () => `<div style="text-align:center;color:var(--cs-accent)">${DOG}<div class="cs-muted">今天也帮你盯着剧情</div></div>` + home();
 const open0 = openStudio;
 openStudio = () => { open0(); modalNode.addEventListener("change", e => {
   const k = e.target.dataset?.k;
@@ -5701,13 +5530,10 @@ openStudio = () => { open0(); modalNode.addEventListener("change", e => {
   saveData(); renderTab();
 }); };
 // ======== 导航重排 / 分区开关 / 使用引导 ========
-let only = null, hideTags = true, selMap = [];
-const S = k => only === k && F(k);
+let hideTags = true, selMap = [];
 const sw = (k, label) => `<label class="cs-switch"><input type="checkbox" data-k="${k}" ${k==="autoCheck"?(data.autoCheck?"checked":""):k==="periodicOn"?(data.settings.periodicOn?"checked":""):F(k)?"checked":""}> ${label}</label>`;
 const name = k => FLAGS.find(f => f[0] === k)[1];
-const old = { home:VIEWS.home, plan:VIEWS.plan, rules:VIEWS.rules, memory:VIEWS.memory, insight:VIEWS.insight, history:VIEWS.history, settings:VIEWS.settings, tools:VIEWS.tools };
-const tool = k => { only = k; const h = old.tools(); only = null; return h.startsWith('<div class="cs-empty"') ? "" : h; };
-const module = k => `<div class="cs-module" data-mod="${k}">${card(sw(k, name(k)), "")}${F(k) ? tool(k) : ""}</div>`;
+const old = { plan: VIEWS.plan, memory: VIEWS.memory, history: VIEWS.history };
 // 划词框：隐藏标签与整块内容，并记录每个字在原文中的位置
 function visible(full) {
   selMap = [];
@@ -5752,7 +5578,7 @@ function buildLocalEditGuardBlock(sampleOriginal = "", floorId = -1) {
 }
 VIEWS.edit = () => {
   const id = typeof targetFloorId === "function" ? targetFloorId() : lastAssistantId();
-  let h = tool("diff") || (F("approve") ? tool("approve") : "");
+  let h = renderLastDiffCard();
   if (F("select") && id >= 0) h += card(`局部划词精修（#${id} 楼）`, `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px">
       <label class="cs-switch" style="margin:0"><input type="checkbox" data-k="hideTags" ${hideTags?"checked":""}> 隐藏思考与状态标签块</label>
       <label class="cs-switch" style="margin:0"><input id="pd-sel-guard" type="checkbox" ${data.settings.selectGuardStyle !== false ? "checked" : ""}> 自动附带当前文风与强制禁词守护</label>
@@ -5813,109 +5639,11 @@ ACTIONS["pd-select"] = mode => {
     }
   });
 };
-VIEWS.flags = () => card("会改动正文的功能", `<p class="cs-muted">其他功能的开关在各自的分页里。</p>` + sw("autoCheck","自动校对") + sw("periodicOn","定时综合校对") + ["approve","diff","select","taste","priority","level","versions"].map(k => sw(k, name(k))).join(""), "flags-core");
-VIEWS.home = () => old.home() + card("概览功能", sw("cost", name("cost")), "home-cost-sw");
-VIEWS.plan = () => card("方案功能", sw("profiles", name("profiles")), "plan-switch") + old.plan();
-VIEWS.story = () => old.memory() + ["warn"].map(module).join("");
-VIEWS.role = () => ["steal"].map(module).join("");
-VIEWS.check = () => card("热区与冲突开关", sw("hot", name("hot")) + sw("conflict", name("conflict")), "check-switches") + old.insight() + ["smell","arena","wanted"].map(module).join("");
-VIEWS.history = () => old.history() + module("novel");
 TABS.splice(0, TABS.length, ["home","概览"],["plan","文风"],["rules","规则"],["flags","开关"],["edit","修订"],["story","剧情"],["role","角色"],["check","体检"],["history","版本"],["settings","设置"]);
 
 // ======== 精准 1:1 框选教程引导系统（大白话零门槛教学 · 所框即所讲） ========
 // 每步：{ sel: 精确 data-guide / data-mod 选择器, fallback?: 备选选择器, openDetails?: 展开折叠块选择器, title, text }
-const GUIDE = {
-  home: [
-    { sel: ".cs-tabs", title: "顶部导航栏：像书本目录一样切页面", text: "这里就是整个工具的目录栏！\n• 默认是清爽的「极简版（5页）」：引导、文风、规则、审稿、记忆，平时写故事用这 5 页就够了。\n• 如果你想玩更多高级功能，点右上角的「专业版」，就会展开完整的 10 个工作间。\n贴心小设计：你在任何一个输入框里打了一半的字，就算先切去别的页面看一眼再回来，字也会乖乖留着不会丢。" },
-    { sel: '[data-act="pd-toggle-uimode"]', title: "极简版 / 专业版：一键切换界面复杂程度", text: "觉得按钮太多看花眼？就留在「极简版」，只摆最常用的核心功能。\n想用伏笔账本、角色心理访谈、X光体检或者配置便宜的副 API？点一下这个按钮就能切到「专业版」，随时都能切回来，两边的数据完全互通。" },
-    { sel: '[data-guide="home-dog"]', title: "腊肠犬小管家与「AI 味」分数", text: "这只拿放大镜的小狗会告诉你现在的状态：休息时摇尾巴，干活（改稿子）时拿放大镜闻来闻去。\n什么是「AI 味评分（0~100分）」？\n就像给作文测“套话含量”——AI 特别爱重复写“不是…而是…”“一丝不易察觉”这种老套句子。这个分数完全不用联网花钱，分数越低（比如 25 分以下），说明这层故事写得越自然、越像真人写的！" },
-    { sel: '[data-guide="home-plan"]', title: "总控制台：一键改稿、秒修与四个常用开关", text: "这里是平时最常按的几个按钮：\n•「校对最新一楼」：请 AI 小编辑把刚写出来的这一层改通顺，去掉禁词和车轱辘话。\n•「本地秒修 (0 Token)」：完全免费、一秒搞定！专门清理“？？？”“。。。。”这种打多了的标点，并按你的替换表换词。\n•「小意伴读」：请伴读小伙伴“小意”在段落下面写几句有趣的吐槽或读后感。\n•「撤销上次修改」：觉得改得不如原来好？点一下立刻变回原样。\n•「先审后改」开关：打开后，AI 改完不会直接替换正文，而是先拿给你看红绿对比，你点头同意了才换上去。" },
-    { sel: '[data-guide="home-simple-guide"]', title: "新手三步路线图：照着点就能配好", text: "不知道先设什么？跟着这三张小卡片走就行：\n第 01 步：去设个喜欢的「文风」（不设也行，会自动保持原文味道）；\n第 02 步：把讨厌的口头禅丢进「规则」禁词表；\n第 03 步：聊长了去「记忆」页把前情提炼存进世界书，防止 AI 聊着聊着忘事。" },
-    { sel: '[data-guide="home-conflict"]', title: "规则打架提醒卡", text: "如果你一边在禁词表里说“绝对不准写某个词”，另一边又在保护词或文风里说“必须保留这个词”，两边就会打架。一旦发现这种矛盾，这张提醒卡就会跳出来告诉你去哪里改。" },
-    { sel: '[data-guide="home-stats"]', title: "花销记账卡：今天用了多少字数流量", text: "帮你清清楚楚算账：\n什么是「Token」？你可以把它当成 AI 看书和写字的“字数流量豆”，大约 1 个汉字等于 1 颗豆子。发给 AI 看的前文叫“输入”，AI 写出来的新内容叫“输出”。这里还会记下本地秒修和省流功能免费帮你省下了多少次请求。" },
-    { sel: '[data-guide="home-api-monitor"]', title: "花销体检与查余额：钱花哪儿了一目了然", text: "• 顶部会贴心提醒你哪项操作费流量，教你怎么省着用；\n• 中间可以切着看「哪个功能花得多」「哪个接口花得多」，还能点「账户余额探测」直接查 DeepSeek、硅基流动、OpenRouter 或中转站卡里还剩多少真金白银；\n• 展开底下抽屉还能填中转站的折扣（比如半价站就填 0.5 倍）。" },
-    { sel: '[data-guide="home-log"]', title: "最近账单流水本", text: "就像超市购物小票一样，记着刚才每一次调用 AI 是在干什么、花了多少流量豆、用了几秒钟。支持一键清空今天的记录，或者导出成表格存起来。" },
-    { sel: '[data-guide="home-cost-sw"]', title: "记账总开关", text: "如果你用的是免费额度，不想看任何字数和花销统计，把这个开关关掉就清静啦。" },
-    { sel: '[data-act="help"]', title: "大白话指南与词典：哪里不懂点这里", text: "随时点右上角的「指南」，里面有零基础三步上手、每个页面的框选教学、把难懂黑话翻译成人话的词典，还有常见问题急救箱。" }
-  ],
-  plan: [
-    { sel: '[data-guide="plan-lib"]', title: "文风库：给 AI 一本“写作模仿范本”", text: "什么是「文风」？就是你希望故事写出来的感觉（比如古风武侠的冷峻克制、或者日常轻小说的轻松幽默）。\n• 你可以直接把别人写好的文风文件（支持 .docx Word 文档、.txt、.md、.xml）导进来，也可以点「+ 在线新建文风」自己写，然后点「设为默认」就生效啦！\n• 小知识：有些高级文风会用 `<writing_style>...</writing_style>` 这样的尖括号包起来（叫 XML 标签），就像给不同规矩分装进贴了标签的收纳盒，AI 看得更清楚，而且脚本会管住 AI 绝不把英文标签漏进故事正文里。" },
-    { sel: '[data-guide="plan-bind"]', title: "给不同角色穿不同的“文风衣服”（多方案绑定）", text: "比如你平时玩两张卡：一张是古代大侠，一张是现代校园。如果共用同一套古风规矩，现代学生说话就会像古人一样怪怪的。\n在这里，你可以把「某套文风 + 指定的禁词表 + 改稿力度」打包绑在某张角色卡或世界书上。以后你切换到哪个角色聊天，脚本就自动换上哪套方案，不用每次手动改！（匹配顺序：角色专属方案 > 世界书方案 > 全局默认）" },
-    { sel: '[data-guide="plan-profile-item"]', title: "已绑好的专属方案卡", text: "你绑好的角色专属方案都会排在这里。如果当前正在聊的角色正好用上了某套方案，卡片上会亮起「当前聊天生效中」的小绿牌；随时可以点「载入修改」调整或删掉。" }
-  ],
-  rules: [
-    { sel: '[data-guide="rules-liveban"]', title: "正文生成时实时检测禁词：边写边盯，源头直接防犯", text: "以前禁词表要等整层故事写完了再花钱调第二次 AI 改稿；现在开启这个卡片后，在写正文的当下就能直接生效！\n•「生成前注入禁词红线」：写故事的主模型动笔前就能看到你启用的禁词表，一次请求直出干净正文；\n•「流式吐字实时检测」：正文往外蹦字的时候，免费在本地逐句扫描（自动跳过 <thinking> 思考链），一旦发现违禁词立刻在楼层底下亮起提示，还能一键中断止损或设满几处自动刹停；\n•「正文原位波浪线标示」：写完后哪个词犯规了，直接在正文里用柔和波浪线标出来（不弄脏原稿），点一下就能秒修或改写！" },
-    { sel: '[data-guide="rules-scope"]', title: "旁白和台词分开管：别把人物说话改得像念课文", text: "写小说分两部分：引号外面的描写叫「旁白」，引号里面的“人物说话”叫「台词」。\n很多时候我们讨厌旁白里全是反问句和感叹号，但如果连角色开口说话也不让用问号和感叹号，人物就像机器人念说明书一样没感情了！\n打开这个开关后，默认只在旁白里严抓乱用标点，让引号里的角色台词保留鲜活生动的语气。" },
-    { sel: '[data-guide="rules-ban-add"]', title: "禁词表：AI 老爱说的废话套话，统统关进小黑屋", text: "看到 AI 老写“瞳孔地震”“嘴角勾起一抹邪魅的笑”“不是…而是…”很出戏？把这些词加进来，校对时就会自动帮你改掉！\n• 可以直接点「导入本地禁词表」选你的 Word(.docx) 或 txt 文件，哪怕是复杂的整篇禁令文档也能免费自动拆好；\n• 手动填词超好用小窍门：中间不确定的字可以用星号 `*` 代替！比如填一个 `并非*而是`，不管是“并非害怕，而是…”还是“并非生气而是…”，一网打尽全能抓到！" },
-    { sel: '[data-guide="rules-ban-item"]', title: "禁词卡片：强制必改 vs 建议少用", text: "每张禁词表都可以随时点「暂停」或「启用」（比如玩古风卡时，就把“禁用文言词”那张表暂停）。点开词条还能直接点字修改。\n两种级别怎么选？\n•「强制」：只要正文里出现这个词，必须改掉（适合“瞳孔地震”这种绝对不想见到的词）；\n•「建议」：只有当 AI 拿它乱打比方或者重复太多次时才改，正常意思不乱动（比如“算账”，真在客栈算银子账时就保留，拿来写老套心理戏时才改）。" },
-    { sel: '[data-guide="rules-protect-words"]', title: "专有名词保护罩：主角名字和状态栏绝对不许乱改", text: "怎么防止 AI 改稿子时手滑把主角名字改成“他”，或者把底下的状态栏代码改坏？\n•「自动动态保护」：默认已开启！脚本会自动扫描角色卡、你的名字、世界书和正文里的地名门派，自动保护起来，换张卡玩也会自动跟着换，省心极了；\n•「常驻保护词」：你也可以手动填进绝对不许改的词，它的地位最高，谁也不能动它；\n•「锁死保护标签」：像思考过程 `<thinking>` 和状态栏代码，送去改稿前脚本会把它们整块锁进编号保险箱（显示成 `⟦P0⟧`），改完再原封不动放回来，要是 AI 敢弄丢保险箱，脚本会立刻拦截，绝不弄坏你的存档。" },
-    { sel: '[data-guide="rules-banmode"]', title: "抓到禁词后怎么改？", text: "提供三种处理办法：\n1.「AI 结合语境自然改写（推荐）」：让 AI 顺着上下文换一种自然好听的说法，看不出修改痕迹；\n2.「直接删除命中禁词」：干脆利落地把禁词删掉；\n3.「优先按替换表替换」：在底下填好“把什么词固定换成什么词”（比如：瞳孔地震 -> 神色微凛），用免费的「0 Token 本地秒修」时也会按这个表秒换！" }
-  ],
-  flags: [
-    { sel: '[data-guide="flags-core"]', title: "改稿核心总开关：想全自动还是先过目？", text: "点一下滑块立马生效：\n•「自动校对新回复」：AI 每发完一段新故事，自动在后台帮你检查改好；\n•「先审后改」：强烈推荐给细节控！AI 改完不会直接动你的聊天记录，而是先放进「审稿/修订」页排好队，标出红绿对比等你点头同意再换上去；\n•「学你的口味」：如果你撤销或拒绝了 AI 的某句改法，它就会拿小本本记下来“主人不喜欢这样改”，下次不再犯。" },
-    { sel: '[data-guide="flags-surgery"]', title: "省钱提速黑科技：只贴“改错贴纸”不重抄整篇", text: "•「零 Token 本地秒修前置」：送给 AI 改稿前，先免费在本地把乱七八糟的连续问号感叹号修干净；\n•「JSON Patch 增量极速校对」：以前改一篇两千字的文章，AI 得把两千字从头到尾重抄一遍，又慢又费钱。打开这个开关后，AI 就像在作业本上贴“改错贴纸”一样，只把需要改的那两三句话发回来，省下大半字数流量，还不怕长文章写到一半断掉！\n" },
-    { sel: '[data-guide="flags-ux"]', title: "聊天界面里的贴心小挂件（带手机防误触）", text: "这里管着聊天正文里那几个超好用的小帮手：\n•「正文手动查词与成语释义」：在正文里选中不认识的字词或成语时，绝对不会自动弹窗打扰你！只有你主动点小黑条上的「查词」按钮，才会弹出卡片告诉你拼音、意思、古书出处，连世界书里写的私设词条也能一块儿查出来；\n•「小意随笔」：让伴读搭子“小意”在生成正文的同时（总共只调用 1 次 API！），顺手在段落底下夹几张可折叠的吐槽小纸条；\n•「楼层底部胶囊条」：每层底下显示 AI 味分数。为了防止手机上下滑屏幕时大拇指误触，按钮默认锁在「操作」里，而且点校对/秒修要连点两下确认才执行；\n•「腊肠犬浮球」：贴在屏幕边上的快捷小球，可以随便拖到左边或右边。" }
-  ],
-  edit: [
-    { sel: '[data-guide="floor-picker"]', title: "挑楼层改稿与局部划词重写", text: "不光能改最新一层，以前聊过的老楼层也能随时翻出来精修！\n• 在下拉框里挑中你想改的那一层，点「校对」或免费的「本地秒修」；\n• 在极简版里，底下还会直接展示这一楼的纯正文（自动帮你藏起烦人的思考过程和状态栏代码）——用手指或鼠标拖选其中不满意的一两句话，点「换个说法」「去AI味」「扩写感官」或者自己写一句要求，就能只把这几句话改漂亮并贴回原处！" },
-    { sel: '[data-mod="xiaoyi"]', title: "小意伴读随笔：像同桌在书页边给你传小纸条", text: "这是陪你一起看故事的单人伴读小伙伴「小意」（也可以给她改名叫任何你喜欢的名字）：\n• 怎么做到只花 1 次 API 的？开启「跟随正文同步输出」后，写故事的主模型在写正文自然段时，会顺手把小意的折叠批注一起写出来；刚发完的那一刻，脚本会自动免费把批注抽出来挂在段落下面，并把原消息洗得干干净净，绝不会弄乱后面的剧情记忆，导出小说时也不会混进去！\n• 你可以选小意的性格（犀利吐槽 / 温润随笔 / 细节显微镜 / 自己定人设），也可以选小纸条平时是“半行微露”还是“只露名字不剧透”；在正文里点开小纸条还能点「接话」跟小意聊天！" },
-    { sel: '[data-guide="edit-simple-undo"]', title: "最近改稿后悔药", text: "这里列出了最近几次改过哪几楼。万一觉得刚才那次改得不如原版好，点一下右侧的「恢复修改前」，一秒钟就能退回原稿。" },
-    { sel: '[data-guide="edit-simple-export"]', title: "一键导出干净漂亮的小说书", text: "聊出了一篇好故事想保存下来看？填个书名、点「导出 Word (.docx)」或「导出 .txt」，脚本会自动帮你把思考链、摘要框、行动选项全都剔除干净，排好整齐的章节和段首空两格，打开就像出版实体书一样清爽！" },
-    { sel: '[data-guide="edit-batch"]', title: "几十层老记录一起改（区间批量处理）", text: "聊到第 30 楼才突然换了一套新禁词表，想把第 5 楼到第 25 楼的老记录也按新规矩修一遍？\n填好起始和结束楼层号（会自动跳过你自己发的楼层）：\n• 点「区间批量秒修」：免费一秒修完所有标点毛病；\n• 点「区间批量 AI 重审」：一层接一层排队重改，全部改完会先放进下方的「待审队列」让你检查，不怕一口气改坏。" },
-    { sel: '[data-guide="edit-diff"]', title: "待审队列与红绿对比：改了哪几个字看得清清楚楚", text: "红色划掉的是原来的旧句子，绿色标出来的是新改的句子！\n如果你打开了「先审后改」或者刚跑完批量重审，修改建议都会先停在这里：哪句话觉得改得不好，把那句话前面的小勾去掉，应用时就会保留你原来的那句。" },
-    { sel: '[data-guide="edit-select"]', title: "专业局部划词手术台", text: "勾选「隐藏思考与状态标签块」后，框里只剩干净的小说正文。拖选任意一小段话，不仅能一键去 AI 味、扩写细节、精简废话，还能保持和整本书一样的文风与禁词规矩。" },
-    { sel: '[data-guide="edit-taste"]', title: "口味小本本：记住你讨厌什么改法", text: "每次你点撤销或者在红绿对比里退回某句修改，脚本都会在这里记上一笔『保留原句，以后别改成那样』。记多了以后 AI 审稿就会越来越合你心意；哪条不想留了点 × 就能删。" },
-    { sel: '[data-mod="swipeMixer"]', title: "百衲衣拼贴台：把几次抽卡最好看的段落拼成一篇", text: "在酒馆里同一层消息点左右箭头重抽，会得到好几个版本（叫 Swipe）。\n有时候第 1 版开头景物写得绝美，第 2 版中间吵架台词最带感，第 1 版结尾最好——这里会把每个版本拆成一段一段，你像搭积木一样按顺序点选喜欢的段落拼进草稿框，可以免费直接拼回去，也可以让 AI 帮你把两段接缝处顺平！" }
-  ],
-  story: [
-    { sel: '[data-guide="story-mem-cfg"]', openDetails: "#cs-mem-details", title: "摘要标签设置：告诉脚本去哪里捡“随堂笔记”", text: "很多酒馆预设会在每层消息末尾自带一个折叠的 `<summary>` 或 `<摘要>` 小总结。\n在这里填好标签名字并勾上「自动提取」后，每次收到新回复，脚本就会免费自动把那几句小总结捡进下方的池子里存好；就算你重抽或者删了楼层，它也会自动把废掉的旧笔记清干净。" },
-    { sel: '[data-guide="story-raw-pool"]', title: "第 1 步：楼层原摘要池（收集每一楼的随堂小笔记）", text: "为什么不把每一楼的小总结直接全塞进世界书？因为聊上几百楼后，零碎小总结会像杂物一样把字数撑爆！\n所以第 1 步，脚本先把每一楼提取出来的原味小摘要整整齐齐存进这个「原摘要池」里（不占世界书空间，还能给向量检索拿来查小细节）。等攒够了一批（比如 10~20 条），点一下「AI 归纳多层摘要」，就进入第 2 步啦！" },
-    { sel: '[data-guide="story-mem-box"]', title: "第 2 步：阶段归纳纪要（整理成精炼的“期末复习提纲”）", text: "AI 会把上面几十条啰嗦零碎的单楼摘要合并去重，整理成一条条干净利落的大事记（比如重要事件进展、人物现在受了什么伤、关系变怎样了），显示在这个框里。\n如果你的预设平时不带摘要标签也没关系，直接点「从无标签正文补充总结」，AI 一样能直接读正文帮你总结！" },
-    { sel: '[data-mod="lorePush"]', title: "第 3 步：同步至世界书（让写故事的 AI 永远记得住主线）", text: "点一下「总结待汇总摘要并写入世界书」（如果上面已经归纳好了就点免费的「仅推送已总结纪要」），脚本就会把整理好的精炼大事记自动写进酒馆的世界书里！\n这样不管你聊到第几百楼，AI 每次动笔前都能看到这份干净的“复习提纲”，再也不会前脚刚受了伤、后脚就忘得一干二净。" },
-    { sel: '[data-guide="story-report"]', title: "阶段综合检查报告：隔十几楼做一次全身体检", text: "点「立即执行阶段综合检查」，AI 会一口气连看最近十几层楼，帮你找出“是不是连续三次都在淋雨吵架”“时间线是不是白天黑夜搞反了”，写出体检报告供改稿参考。" },
-    { sel: '[data-mod="warn"]', title: "生成前避雷小抄：动笔前先提醒 AI 别犯老毛病", text: "打开后，每次酒馆准备写新回复前，脚本会悄悄递一张小纸条给 AI：“最近这几个词你用太多次啦，这几个老桥段也演过了，这轮换点新鲜的写！”从源头减少废话。" },
-    { sel: '[data-mod="dice"]', title: "剧情骰子轮盘：卡文没灵感时摇出新走向", text: "不知道下一步怎么发展好玩？先点选一个基调（比如「日常暗流」「冲突升级」「悬疑反转」「关系破冰」），再点「摇出新走向」，就会给你 4 张不同方向的剧情点子卡！看中哪张点「装载」，下一轮 AI 就会顺着这个点子往下演。" },
-    { sel: '[data-mod="recap"]', title: "前情提要书签：隔了好几天没玩，一眼找回状态", text: "好几天没打开这个存档，忘了上次聊到哪儿？点「AI 生成导读笺」，会按「前情脉络、当下定格、未决悬念」三段式给你写一张精美的故事书签，一分钟接上剧情！" },
-    { sel: '[data-mod="fore"]', title: "伏笔账本：埋下的坑和线索不怕忘填", text: "帮你记着第几楼埋了什么神秘信物或承诺。如果超过 20 楼还没揭晓，会自动亮起琥珀色提醒你；想让 AI 下轮赶紧填坑，点一下那条旁边的「下轮催收」就行！" },
-    { sel: '[data-mod="know"]', title: "知情矩阵：谁知道秘密、谁蒙在鼓里，绝不说漏嘴", text: "群像戏里最怕 A 明明不在场，却突然开口聊起 B 藏在心底的秘密（隔空读心术）！这里用左边绿框记「知情人」，右边红框记「不知情的人」，审稿时严防不知情的角色未卜先知。" },
-  ],
-  role: [
-    { sel: '[data-mod="dialPrompt"]', title: "角色说话规矩卡（对白规则库）", text: "专门管角色开口说话的腔调（比如“自称本座”“说话简短惜字如金”“绝对不说现代网络流行语”）。可以建好多张卡片同时打开叠加，在写初稿前和改稿时双重把关台词味道。" },
-    { sel: '[data-guide="role-sq-askbox"]', fallback: '[data-mod="silentQA"]', title: "后台角色悄悄话访谈室：不弄乱正文，偷偷问角色真心话", text: "想搞清楚角色刚才那句冷笑背后到底在想什么、是不是在吃醋，但又不想直接发进聊天框里破坏故事氛围？\n在这里输入你的问题点「静默提问」，就像把角色请进后台化妆间单独采访一样，问完清清楚楚记在下面，正文楼层一点儿也不会被弄乱！" },
-    { sel: '[data-guide="role-qa-prebox"]', fallback: '[data-mod="silentQA"]', title: "动笔前先想清楚再演（生成前介入与自动心理推演）", text: "问出来的角色真心话不光能留给你自己看，还能反过来指导 AI 把下一楼演得更传神：\n• 勾选第 1 个开关（0 延迟免费）：把底下勾中的访谈结论塞进幕后提示里，让 AI 演的时候心里有数；\n• 勾选第 2 个开关（自动前置推演）：每次你发完一句话，AI 先不急着写正文，而是在后台花两三秒先想明白“角色听到这句话心里是什么滋味、打算怎么应对”，想透了再动笔写正文！（推荐给静默访谈绑一个便宜快速的副 API，又快又稳，超时也会自动放行不怕卡住）" },
-    { sel: '[data-guide="role-qa-zone"]', fallback: '[data-mod="silentQA"]', title: "访谈问答卡片墙", text: "采访出来的每一题都做成了一张小卡片：左上角打勾代表让 AI 参考这条结论；觉得哪题答得不够深可以单独点「重答」，遇到自动推演出来的精彩心理剖析还可以点「固定」永久留存。" },
-    { sel: '[data-mod="steal"]', title: "抢话警报器：不许 AI 替你说话做决定", text: "最讨厌 AI 自己演嗨了，把你扮演的角色（玩家）的台词、动作甚至心里想什么全都替你写了！打开或点手动抽检后，一旦发现 AI 越界替你说话，就会立刻拉响警报标出是哪一句。" }
-  ],
-  check: [
-    { sel: '[data-mod="xray"]', title: "文稿 X 光彩超机：四种颜色看穿文章好不好", text: "像做彩超一样给整层故事涂上四种颜色：\n• 青色 ＝ 角色开口说的台词；\n• 琥珀黄 ＝ 实实在在的动作；\n• 雾紫色 ＝ 心理活动和虚词修饰；\n• 红色波浪线 ＝ 抓到禁词或老套话的警报区（鼠标放上去或点一下就能看到为什么报警）！一眼就能看出是不是光顾着写心理废话而没写动作和对话。" },
-    { sel: '[data-mod="arena"]', title: "回复擂台赛：重抽了好几个版本，让裁判帮你挑最好的", text: "同一楼抽了两三个版本拿不定主意留哪个？本地先免费按“谁的套话最少”给你排个名次；点一下「AI 评文风贴合度」，还能请 AI 裁判按你的文风规矩点评哪个版本写得最地道。" },
-    { sel: '[data-mod="smell"]', title: "最近 40 楼“套话浓度”走势图", text: "把最近 40 层楼的 AI 味分数连成一条线：线往下走说明越写越自然，线突然往上飙就说明最近套话变多了；如果你中途换过不同模型，还会帮你算出哪个模型平均套话最少。" },
-    { sel: '[data-guide="check-switches"]', title: "重复口头禅雷达（自动放过人名和地名）", text: "完全免费在本地扫描最近几层楼里反复出现的词和句式！而且它非常聪明，会自动把主角名字、地名和世界书专有词剔除掉，只抓真正啰嗦的口头禅。" },
-    { sel: '[data-guide="check-hot-words"]', title: "高频口头禅榜：一键变保护词或拉黑成禁词", text: "看清最近哪些词刷屏最多！每个词右边都有两个超方便的小按钮：\n• 如果它是正经门派或人名，点一下「保护」就以后再也不报了；\n• 如果它是烦人的口头禅，点一下「禁词」就直接送进禁词表！" },
-    { sel: '[data-guide="check-hot-patterns"]', title: "老套句式抓捕网", text: "专门统计“不是…而是…”“仿佛/宛如”“一丝/一抹”以及英文 AI 套话出现了几次。" },
-    { sel: '[data-guide="check-hot-openings"]', title: "重复句子开头检测", text: "检查是不是好多句话全都用一模一样的前三个字开头（专治排比强迫症）。" },
-    { sel: '[data-guide="check-hot-types"]', title: "五种描写营养均衡表", text: "看看最近的故事在「动作、神态、心理、环境、感官」五样里偏不偏科，如果光写神态心理却一点环境都没有，底下会自动给出小建议。" },
-    { sel: '[data-guide="check-conflict"]', title: "规则矛盾检查员", text: "先免费秒查禁词、保护词和文风有没有字面撞车的；点「AI 深度排查」还能请模型帮你通读一遍所有规矩，看看有没有两条规矩意思相反让 AI 无所适从。" },
-    { sel: '[data-mod="wanted"]', title: "禁词通缉榜：看看哪个违禁词最爱顶风作案", text: "每次 AI 初稿里写出了强制禁词被抓到，这里都会给那个词记上一笔，分出「初犯 / 屡教不改 / 头号惯犯」。排第一的头号惯犯，就最值得你直接写进酒馆主预设里严防死守！" }
-  ],
-  history: [
-    { sel: '[data-guide="history-list"]', title: "版本时光机：每一次改稿都有存档，随时穿越回去", text: "不管你是自动校对、手动秒修、划词改句子还是拼贴段落，只要动过正文，时光机都会自动拍一张“修改前 vs 修改后”的照片存好！\n点开可以对照红绿差异，随时点「恢复修订前」或「恢复修订后」都能瞬间变回去，永远不怕改错后悔。" },
-    { sel: '[data-mod="novel"]', title: "小说出版印刷机（导出 Word / TXT / Markdown）", text: "把整段聊天记录一键变成排版精美的电子书：\n•「导出 Word (.docx)」：自带居中大字书名、宋体字、每段开头自动空两格、每章自动换新页；\n• 可选只导出 AI 写的小说正文（纯享阅读版），并自动把思考过程、摘要框、底部选项全都洗得干干净净。" }
-  ],
-  settings: [
-    { sel: '[data-guide="set-proof"]', title: "改稿力度分三档 & 临时审稿小叮嘱", text: "• 三档默认强度怎么选？\n  1.「轻度纠错」：只改错别字、病句、强制禁词和明显穿帮，尽量不动原来的句子；\n  2.「标准校对（推荐）」：顺手把啰嗦重复的词句和前后接不上的地方也修好；\n  3.「深度润色」：允许把干巴巴的句子重新组织得更贴合文风（但绝不准瞎编新剧情）。\n•「参考上文消息楼层数」：改最新一楼时往前多看几楼防穿帮（一般填 8~15 楼刚刚好，填几百楼会白花很多流量豆）。\n•「附加校对补充指令」：不想动原本的文风文件，只想临时交代一句“这几章全部用第一人称‘我’来写”，填在这里就管用！" },
-    { sel: '[data-guide="set-timer"]', title: "定时自动体检与自动记笔记周期", text: "可以设成每聊满多少楼自动做一次阶段大体检，或者开启后台自动让 AI 帮你把攒够的摘要归纳成长期记忆。" },
-    { sel: '[data-guide="set-eco"]', title: "省钱省流量开关（强烈推荐开启）", text: "•「自动校对智能省流预筛」：省钱神器！如果新写出来的这一楼既没有犯任何强制禁词，而且本地测出来的 AI 味分数又很低（默认低于 25 分），说明初稿本来就很棒了，脚本就直接免费放行，不花冤枉钱去调大模型重改！\n•「关闭二次禁词复查」：万一改完第一遍还漏了一两个禁词，不再花双倍钱调第二次 AI，只做免费本地替换或提醒。" },
-    { sel: '[data-guide="set-api"]', title: "多 API 渠道池：请几个便宜又快的“帮厨小助手”", text: "酒馆顶栏连着的那个写正文的模型叫「主 API」（好比高薪聘请的主厨，写故事文笔好，但可能比较贵或慢）。\n在这里点「+ 新增独立副 API 渠道」，你可以填上 DeepSeek、Gemini Flash 等便宜又飞快的模型地址和密钥（密钥只存在你自己的浏览器里，导出备份时会自动抹掉绝不泄密），还能一键拉取模型列表、测网速通不通！" },
-    { sel: '[data-guide="set-routes"]', title: "13 个功能自由分工：主厨专心写正文，杂活交给帮厨", text: "添好副 API 后，这里可以把改稿、总结记忆、小意随笔、查词解释、角色静默访谈、摇剧情骰子等 13 个模块分开派活！\n点一下上方的快捷按钮，就能一键把除了正文校对以外的所有辅助活儿全交给便宜的副 API 去干，每个月能省下一大笔额度！" },
-    { sel: '[data-mod="vecMem"]', title: "向量记忆与跨窗口继承：开了新聊天也不忘旧故事", text: "主线靠世界书，那几十楼前随手提过的一块玉佩、一句暗号这种小细节怎么记？就靠这个「智能图书管理员（向量记忆 RAG）」！\n• 平时完全不用花钱（默认本地 0 Token 引擎），当最新剧情聊到“玉佩”时，它会自动从几百条老笔记里把当年提过玉佩的那几条精准翻出来喂给 AI；\n• 更厉害的是【跨窗继承】和【永久记忆保险箱】：当你用同一个角色卡点酒馆的「新建聊天」开启第二卷时，旧聊天窗口里的记忆会自动保留并继承过来！点一下「立即封存」，就算以后把旧聊天文件删了，这个角色的共同回忆也永远不会丢。" },
-    { sel: '[data-guide="set-skin"]', title: "四套护眼高颜值主题皮肤", text: "内置「晨光亚麻」「宣纸檀灰」「暮色雾岩（夜间护眼深色）」「雾青手稿」四套柔光皮肤，点一下，主面板和聊天区里的小胶囊、小意纸条、查词卡和浮球都会一起换上新衣服！" },
-    { sel: '[data-guide="set-color"]', title: "自己调颜色 & 导入外部美化皮肤", text: "想自己配色？点任何一块颜色就能在调色盘里挑色，即时变色自动保存；也可以导入别人分享的 `.css` 或 `.json` 皮肤文件（脚本给皮肤加了安全围栏，绝不会把你酒馆原本的界面搞乱）。" },
-    { sel: '[data-guide="set-recipe"]', title: "生成配方海报（发一张图就能把整套规矩分享给朋友）", text: "就像酒馆的角色卡图片一样！点「生成配方海报 (PNG)」，脚本会把你的文风、禁词表、保护规则、小意人设、问题包和配色全都悄悄藏进一张好看的海报图片里（绝对不含任何密码 Key）。朋友保存这张原图导进来，一秒就能用上你的全套配置！" },
-    { sel: '[data-guide="set-sync"]', title: "换手机或清浏览器也不丢（酒馆服务端云同步）", text: "打开后会自动把你的配置（自动剔除 API 密钥保安全）存一份在酒馆后台服务器里。电脑上配好规矩，躺床上用手机打开同一个酒馆点「从酒馆服务端拉取恢复」，全套规矩和记忆就同步过来啦！" },
-    { sel: '[data-guide="set-footer"]', title: "保存设置与全套存档备份", text: "改完设置记得点「保存全部设置」；平时也可以点「导出全量备份 (.json)」存个文件在电脑或手机里双保险，以后导入备份时本地填过的 API 密码也会贴心帮你保留不会被冲掉。" }
-  ]
-};
+const GUIDE = {};
 let tour = null;
 function restoreTourTempDetails() {
   if (tour?.tempDetails) {
@@ -6132,196 +5860,6 @@ const startTour = (tab = activeTab, forcePro = false) => {
 };
 
 let helpManualTab = "quickstart";
-ACTIONS.help = () => {
-  endTour();
-  const box = UI_DOC.createElement("div");
-  box.id = "pd-tour";
-  box.style.cssText = "position:absolute;inset:0;z-index:20;background:rgba(34,31,28,.46);display:flex;align-items:center;justify-content:center;padding:10px";
-
-  const quickStartCards = [
-    ["一句话搞懂：这个工具能帮你干啥？", "你可以把 Plot detector 当成住进酒馆里的「全能小编辑 + 同桌伴读小伙伴」：\n1. 帮 AI 改毛病：把 AI 爱重复的套话、口头禅、乱打的标点改得像真人小说一样自然，还能绝不改错主角名字和状态栏；\n2. 陪你边看边聊：伴读搭子「小意」会在正文写出来的同时，顺手在段落底下塞几张可折叠的吐槽或读后感小纸条（只花 1 次请求，不弄脏原稿）；\n3. 随手查词查设定：选中不认识的成语或设定词，点一下「查词」就能看拼音、意思、古书出处和世界书解释；\n4. 聊几百楼不忘事：把每层的小摘要整理成大事记存进世界书，就算新建聊天开第二卷也能记住老故事，最后还能一键导出排版整齐的 Word 小说书。"],
-    ["零基础 3 步就能直接开玩（不用懂任何代码）", "• 第 1 步（装上就能聊）：默认已经帮你开好了「自动校对」「自动保护人名地名」和「小意随笔」，你像平时一样正常发消息聊天就行！\n• 第 2 步（不爽的词拉黑，生成时直接盯防）：平时看到 AI 哪个词写得你难受（比如“瞳孔地震”），去顶部「规则」页填进去点添加，或者直接在聊天正文里拖选这个词点「+禁词」——主模型下次写正文时就会同步避开并实时检测标出！\n• 第 3 步（聊长了存一下记忆）：聊了二三十楼以后，去顶部「记忆（或剧情）」页，点一下「提取楼层原摘要」，再点「总结待汇总摘要并写入世界书」，AI 就把前因后果牢牢记进脑子里啦！"],
-    ["聊天界面里藏着的 4 个小帮手怎么用？", "关掉这个大面板回到聊天界面，你会发现 4 个超顺手的小机关：\n1. 段落底下的「小意」折叠条：点一下就能展开看小意的吐槽，点里面的「接话」还能跟小意一对一聊剧情；\n2. 拖选文字弹出的「小黑条」：用手指或鼠标选中正文里的字词，绝对不会乱弹词典打扰你——只有你主动点小黑条上的「查词」才会查词典；选中一句话点「换说法 / 去AI味 / 小意评」还能原地改句子或让小意点评；\n3. 每层消息底下的「AI味 · 操作」小胶囊：为防手机滑屏幕误触，按钮默认收在「操作」里面，点开后想秒修或重审，连点两下确认就会执行；\n4. 屏幕边上的「小狗浮球」：可以按住拖到左边或右边贴边，点一下弹快捷菜单，连点两下直接打开这个主面板。"],
-    ["「极简版（5页）」和「专业版（10页）」我该用哪个？", "• 平时安心看故事、改废话、存世界书记忆、导出小说：用默认的「极简版（引导 / 文风 / 规则 / 审稿 / 记忆）」最清爽，一点不烧脑！\n• 想玩剧情骰子、伏笔账本、后台偷偷采访角色真心话、X光彩超查文章成分，或者想配一个便宜的副 API 省钱：点面板右上角的「专业版」按钮就能一键展开全部 10 个房间，两边随时切换，写过的东西全都在。"]
-  ];
-
-  const workflow = [
-    ["1. 引导 / 概览页 —— 总遥控器与记账本", "看一眼小狗就知道后台忙不忙、最新一楼套话多不多（AI 味分数越低越好）。能一键校对、免费秒修标点、让小意写伴读、开关「先审后改」；专业版里还能看详细的流量账单和查 API 卡里还剩多少钱。"],
-    ["2. 文风页 —— 给 AI 一本模仿范本", "把你喜欢的写作要求文档（Word .docx / .txt / .md / .xml 都行）导进来设为默认，AI 改稿时就会模仿这种笔调。专业版里还能给不同角色卡绑定不同的专属文风，换卡聊天自动换衣服。"],
-    ["3. 规则页 —— 讨厌的词拉黑，重要的名保护", "把讨厌的套话塞进禁词表（不知道中间写啥字就用 `*` 代替，比如 `并非*而是`）；脚本会自动扫描并保护角色名、地名和状态栏代码，绝对不会把主角名字删掉改成“他/她”。专业版还支持「旁白严管、角色台词放行」，不让人物说话变死板。"],
-    ["4. 审稿 / 修订页 —— 单楼改句子、小意随笔与拼好稿", "可以翻出以前任何一层老记录重改，或者拖选不满意的一两句话单独重写；这里还能调伴读小伙伴「小意」的说话性格和折叠样子。专业版多了「几十楼批量重改」「红绿字逐句打勾审核」和「把几次重抽的好段落拼成一篇（百衲衣）」。"],
-    ["5. 记忆 / 剧情页 —— 聊几百楼也不忘主线", "按「① 免费收集每楼原摘要 → ② AI 合并整理成大事记 → ③ 写进世界书」三步走，既记住主线又不会把字数撑爆。专业版还多了剧情骰子、前情书签，以及随主 API 同次自动更新的伏笔账本与知情矩阵。"],
-    ["6. 角色页（专业版）—— 台词腔调卡、后台悄悄话采访与防抢话", "给角色贴上说话口癖卡；在后台「静默访谈室」不弄乱正文偷偷问角色此刻的真心话，甚至能让 AI 每轮动笔写正文前先在后台想清楚角色心理再开演；还有「抢话警报」防止 AI 替你说话做决定。"],
-    ["7. 体检 / 版本 / 设置页（专业版）—— X光彩超、时光机导出、副 API 与向量记忆", "「体检」用四种颜色标出台词、动作与心理修饰比例，统计高频重复热区与规则冲突；「版本」随时回退旧稿、一键导出带封面的标准宋体 Word 小说书；「设置」集中管理全部副 API 渠道与 13 路模块分流、向量记忆检索与跨窗继承保险箱，还能换护眼皮肤与生成分享海报。"]
-  ];
-
-  const glossaryGroups = [
-    ["算账与接口类（搞懂钱和速度）", [
-      ["Token（字数流量豆）", "大白话：AI 读字和写字的计算单位，你可以把它想成手机流量或者豆子。\n差不多 1 个汉字等于 1 颗豆子。「输入 Token」是你发给 AI 看的前文和规矩，「输出 Token」是 AI 新写出来的字。输出通常比输入贵一点，所以少重抄废话就能省钱。"],
-      ["0 Token 本地秒修（免费小扫帚）", "大白话：完全不联网、不找大模型、一分钱不花！\n全靠脚本自己在一眨眼间把“？？？？？”修成“？？”，把“。。。。”修成“……”，顺便按你的替换表把固定错词换掉。"],
-      ["AI 味评分（0~100 套话分）", "大白话：免费在本地测出来的“套话浓度分”。\n脚本会数一数每一千字里有多少句“不是…而是…”“一丝/一抹”或者反复用同一个开头。分数越低越好（一般低于 25 分就非常清爽自然了）。"],
-      ["主 API 与 副 API 分流（大厨和帮厨）", "大白话：\n•「主 API」就是你酒馆顶栏连着的那个主力模型，好比高薪大厨，文笔最好但可能贵又慢；\n•「副 API」是你在设置页额外加的便宜快手模型（比如 DeepSeek-V3、Gemini Flash），好比机灵的帮厨。\n让大厨专心写小说正文，把总结记忆、查词、访谈这些辅助活儿分给帮厨干，又快又省钱！"],
-      ["Temperature 温度 与 中转站倍率", "大白话：\n•「温度（0~2）」就是 AI 脑洞有多飘。改错字、做总结建议设低点（0.1~0.3），老老实实不乱编；摇剧情骰子可以设高点（0.6~0.8），点子更新奇。\n•「中转站倍率」就是第三方代理站打几折，比如半价站填 0.5，算出来的预估花销就和站里扣的一样准。"]
-    ]],
-    ["伴读、查词与改稿小工具类", [
-      ["小意「随正文同次输出」（只花 1 次请求）", "大白话：以前想看段落吐槽，得等正文写完再单独花钱调一次 AI。现在不用啦！\n写故事的模型在写正文的时候，就像同桌一边抄笔记一边顺手在某段底下夹一张折叠小纸条（只调了 1 次 API）。发出来那一瞬间，脚本免费把小纸条摘出来挂在页面上，再把原消息擦干净——你看得见、能点开跟小意接话，但后面的聊天记录和导出的小说里干干净净，一点不串味！"],
-      ["划词手动查词卡（不乱弹的随身词典）", "大白话：在正文里用手指或鼠标选中不认识的字、四字成语或没见过的门派名时，它绝不会自己瞎弹出来挡视线。\n只有你点一下黑色小浮条上的「查词」，它才会打开词典卡，把拼音、原本意思、哪本古书里来的，还有世界书里怎么设定的全摆出来；嫌选多了或选少了还能点「左扩 / 右扩 / 缩字」微调。"],
-      ["先审后改（改前先过目）", "大白话：打开这个开关后，AI 改完的稿子不会直接把你聊天框里的字换掉，而是先放进「审稿/修订」页排队，用红字标出删掉的旧句、绿字标出改好的新句。哪句顺眼留哪句，你拍板点应用才真正换上去。"],
-      ["Swipe 与 百衲衣拼贴（挑好段落搭积木）", "大白话：\n•「Swipe」就是你在酒馆消息右下角点左右小箭头重抽出来的几个平行版本。\n•「百衲衣拼贴」就是把第 1 版的漂亮开头、第 2 版的精彩吵架、第 3 版的感人结尾挑出来拼成一层完美回复！"],
-      ["JSON Patch 增量补丁（只贴改错贴纸）", "大白话：假设一篇两千字作文只有两句话有语病，普通校对要 AI 把整篇两千字重抄一遍；打开这个开关后，AI 只把“哪句旧话 -> 改成哪句新话”像改错贴纸一样发回来，脚本自动贴上去，省时又省大半流量（万一没贴准也会自动改回全文重审兜底，很安全）。"]
-    ]],
-    ["规则、禁词与防改坏保护类", [
-      ["强制禁词 / 建议优化 / 禁令语义条款", "大白话：三种不同松紧度的规矩：\n1.「强制禁词」：红线死规矩！只要字面撞上就必须改掉（比如“瞳孔地震”）；\n2.「建议优化」：看情况劝改。只有拿来瞎打比方或重复太多次才改，正经字面意思放行（比如真拿针“刺入”不乱改）；\n3.「禁令语义条款」：需要动脑筋理解的规矩（比如“每段四字成语最多只能用 1 个”“女角色不准写喉结”），交给 AI 读懂去执行。"],
-      ["星号通配符（*）与 正则（/公式/）", "大白话：\n• 星号 `*` 就是“中间填啥字都算”的万能牌！比如禁词填 `并非*而是`，那“并非害怕，而是”“并非讨厌，而是”全都会被抓住。\n• `/正则/` 是给进阶玩家用的精准抓词公式，普通玩家只用星号 `*` 就完全够用啦。"],
-      ["旁白 / 台词双轨隔离", "大白话：把引号外面的描写（旁白）和引号里面人物说的话（台词）分开管。旁白里不许乱打感叹号和反问句，但角色开口说话时照样能用感叹号发脾气、用问号质问人，人物说话才活灵活现。"],
-      ["保护词 与 ⟦P0⟧ 标签保险箱", "大白话：\n•「保护词」：免死金牌！主角真名、地名放进去（脚本也会自动帮你认出来加进去），改稿时绝对不许删掉或改成“他/她”。\n•「⟦P0⟧ 保险箱」：像 `<thinking>` 思考块和状态栏代码，改稿前脚本会把整块代码锁进叫 `⟦P0⟧` 的铁盒子里，改完再原样拆盒放回去。要是 AI 敢把盒子弄丢半个，脚本直接作废这次修改，绝不把你的状态栏弄炸。"],
-      ["XML 结构化文风（贴标签的收纳盒）", "大白话：写文风要求时，用 `<pacing>节奏要求</pacing>` 这样一对尖括号把不同规矩分装起来。AI 看这种分好格子的规矩最听话、不容易搞混，脚本也会盯紧不让尖括号漏进故事正文。"],
-    ]],
-    ["长篇不失忆：记忆、世界书与向量检索类", [
-      ["双层剧情记忆（随堂小笔记 vs 期末总提纲）", "大白话：\n• 第一层「楼层原摘要池」就像每节课随手记的小纸条，每一楼发生了啥细节都原样留着，不直接往世界书里塞；\n• 第二层「阶段归纳纪要」就像攒了二十节课后整理出的期末复习总提纲，去掉了重复废话只留关键主线，专门拿来放进世界书。这样既记住了大事，又不会把字数撑爆！"],
-      ["世界书常驻注入 vs 关键词触发", "大白话：酒馆的「世界书」就是给 AI 准备的设定小抄本。\n•「常驻注入（以前叫蓝灯）」：不管聊什么，每一轮都把这份主线记忆带给 AI 看，最稳妥不怕忘；\n•「关键词触发（以前叫绿灯）」：只有聊到特定名字或“往事”时才翻出来给 AI 看，更省字数流量。"],
-      ["插入深度 Depth（@D 放在倒数第几楼）", "大白话：决定把小抄夹在聊天记录的什么位置给 AI 看。\n`@D0` 是夹在最底下最后一句话后面（AI 印象最深）；`@D1` 是夹在最新那句话正上方（角色心理推演默认放这儿）；`@D4` 是夹在倒数第 4 句话前面（世界书记忆常放这儿，既记得住又不会打断眼前正在接的这句话）。"],
-      ["向量记忆 RAG 与 Embedding（智能图书管理员）", "大白话：当聊到几百楼，老笔记有好几百条，全塞给 AI 肯定装不下。\n「向量记忆（RAG）」就像一位超聪明的图书管理员：它会把每条老笔记变成一串数学特征码（这个过程叫 Embedding，默认在本地免费完成）。哪怕老笔记写的是“折断的长剑”，你现在聊的是“断刃”，管理员也能懂它们是一个意思，立刻把几十楼前的那条老笔记翻出来递给 AI！"],
-      ["Query 重写、Rerank 精排 与 ±N 楼邻近补全", "大白话：图书管理员找书的三步绝活：\n1.「Query 重写」：你正文里写“他想起了那晚的约定”，先把“他”自动补全成主角真名再去查，不怕找错人；\n2.「Rerank 精排」：先粗略抱出十几条可能有关的笔记，再仔细打分挑出最准的前 5 条；\n3.「±N 楼邻近补全」：翻出第 32 楼的笔记时，顺手把第 31 楼和 33 楼发生的前因后果也捎上，不怕掐头去尾看不懂。"],
-      ["跨窗继承 与 角色永久记忆保险箱", "大白话：同一个角色聊太长卡顿了，你在酒馆点「新建聊天」开第二卷时：\n•「跨窗继承」会自动把旧聊天窗口里攒下的笔记无缝接过来继续查，不用重头再来；\n•「永久记忆保险箱」点一下封存，就把这个角色的共同回忆锁进专属保险柜，就算哪天把旧聊天文件删了，记忆也依然在！"],
-      ["后台静默访谈 与 生成前自动心理推演", "大白话：\n•「静默访谈」就是在后台偷偷采访角色“你刚才是不是口是心非”，问答只记在面板里，绝不发进聊天框弄乱故事；\n•「生成前自动推演」就是你刚发完一句话，先让后台花两三秒算出角色此刻的心思递给主模型，主模型再动笔写正文，演得立马细腻十倍！"],
-      ["PNG 配方海报（把规矩藏进图片里分享）", "大白话：跟酒馆角色卡一样，把你的文风、禁词表、小意设定和皮肤颜色全都打包藏进一张好看的 PNG 海报图片里。发给朋友保存原图导进来就能直接用，而且绝不会把你的 API 密码带出去。"]
-    ]]
-  ];
-
-  const faqItems = [
-    ["1. 小意随笔是怎么跟着正文一起出来的？会多花一次钱，或者把下次聊天弄乱吗？", "完全不会多花一次请求，也不会弄乱聊天！\n原理很简单：写故事的主模型在写正文的时候，会顺手在挑中的自然段底下附带一行折叠的小意批注（全程和正文合在一起，只调用了 1 次 API）。等这一楼刚生成完，脚本会在本地免费把小意批注摘出来挂到阅读界面上，同时把原消息里的批注标签擦得干干净净——所以后面继续聊天时 AI 看到的历史记录是 100% 纯净小说正文，导出 Word 小说时也绝不会混进去！"],
-    ["2. 怎么查正文里的生僻字、四字成语或世界书设定？为什么我选中了词没有自动弹出来？", "为了不打扰你平时阅读和划词改句子，现在特意改成了「选词绝不自动弹窗搜词」！\n正确用法：用手指或鼠标选中你想查的字、词语或成语 → 在弹出来的深色小浮条上点一下「查词」按钮，释义卡才会打开，一次性给你看拼音、本义、古书出处和当前世界书里的设定；而且默认不自动调大模型耗流量，只有你点卡片底下的「AI 语境释义」才会请 AI 结合当前这句话做深度解读。"],
-    ["3. 手机上下滑屏幕看小说时，大拇指老怕不小心点到消息底下的按钮怎么办？", "放心，已经给你加了多重防误触安全锁！\n① 你手指在滑动屏幕时，底下的按钮会自动屏蔽点击；② 每层右下角的按钮默认都收在「操作」小锁头里，点聊天空白处或放着 12 秒不管就会自动重新锁上；③ 就算点开了，按「校对 / 秒修 / 撤销」也会先变成「确认…?」，3 秒内再点第二下才会真执行，彻底告别手滑！"],
-    ["4. 为什么有时候点完校对，提示「保护词被改动 / 标签或变量结构被改动，已放弃覆盖」？是出故障了吗？", "不是故障，这是脚本的「防改坏安全气囊」立功啦！\n当审稿 AI 不听话，偷偷把主角名字删了、或者把状态栏的 `⟦P0⟧` 保护盒弄丢了、或者思考过程 `<think>` 写到一半断掉了，脚本为了保护你的存档不被搞坏，就会立刻拦住不让它覆盖原稿。遇到这种情况，去「设置」里把最大回复 Token 调大一点（比如 8192），或者在「开关」页打开「JSON Patch 增量极速校对」就能解决。"],
-    ["5. 为什么我明明开着「自动校对」，有时候新出来的一楼却没有触发改稿？", "一般只有下面三个原因：\n① 这一楼字数太短（不到 80 个字），脚本自动跳过不浪费你的流量；\n② 你在设置里开了「自动校对智能省流预筛」，而这一楼既没犯任何强制禁词、AI 味分数又很低，已经被免费放行啦；\n③ 你开了「先审后改」！改好的稿子正在「审稿 / 修订」页的待审队列里乖乖等你点头确认呢。"],
-    ["6. 聊了几百楼的长篇故事，怎么存记忆最聪明、既不忘事又不爆字数？", "记住这套最省心的三步法：\n① 平时开着「新回复自动提取标签摘要（免费 0 Token）」，让每楼的小笔记自动攒进原摘要池；\n② 每聊个一二十楼，去记忆页点一次「总结待汇总摘要并写入世界书」，把浓缩后的主线大事记存进世界书常驻；\n③ 专业版里的「向量记忆模块」保持开启（默认本地免费引擎就行），专门负责帮你从老笔记里翻几十楼前的小细节。主线细节两手抓，几百楼也稳稳当当！"],
-    ["7. 同一个角色聊太久变卡了，我点酒馆「新建聊天」开第二卷，以前攒的记忆会全丢吗？", "不会丢！只要是同一张角色卡，你在酒馆新建聊天窗口后，脚本的「跨窗继承」功能会自动把旧窗口里的记忆接着拿来检索（如果某个旧窗口是平行 IF 线不想串味，还能在向量记忆面板里把那个旧窗关掉）。更保险的做法是在「设置 → 向量记忆与检索」里点一下「立即封存本窗+旧窗记忆」存进角色永久保险箱，哪怕以后把旧聊天删了也照样记得！"],
-    ["8. 觉得用写正文的大模型来改稿和总结太心疼额度，怎么配副 API 省钱？", "两步就能省下一大半：\n① 点右上角切到「专业版」，去「设置 → 接口与分流」，点「+ 新增独立副 API 渠道」，填一个便宜又快的模型（比如 DeepSeek-V3 或 Gemini Flash），点测试连接显示成功；\n② 往下滑到路由分配，点一下「一键将除正文校对外的全部辅助板块切至副 API」（如果你连校对也想用副 API，就点全部切至副 API），保存就大功告成啦！"]
-  ];
-
-  const renderHelpBody = () => {
-    const autoOn = data.settings.autoGuideOn !== false;
-    const simpleNow = typeof isSimpleUi === "function" && isSimpleUi();
-    let mainSection = "";
-    if (helpManualTab === "quickstart") {
-      mainSection = `<div class="cs-list" style="margin:6px 0 12px">${quickStartCards.map(([h, p]) =>
-        `<div style="padding:11px 13px;border-radius:12px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da)">
-          <strong style="font-size:12.5px;color:var(--cs-text,#2f2c2a);display:block">${esc(h)}</strong>
-          <p style="margin:6px 0 0;font-size:11.8px;line-height:1.68;white-space:pre-line;color:var(--cs-text,#2f2c2a)">${esc(p)}</p>
-        </div>`
-      ).join("")}</div>`;
-    } else if (helpManualTab === "guide") {
-      const simpleTourBtns = (typeof SIMPLE_TABS !== "undefined" ? SIMPLE_TABS : TABS.slice(0, 5)).map(([k, n]) =>
-        `<button type="button" data-gtab="${k}" data-gmode="simple" style="padding:6px 11px;font-size:11.5px;${(simpleNow && k === activeTab) ? "border-color:var(--cs-accent);color:var(--cs-accent);font-weight:600" : ""}">${esc(n)}</button>`
-      ).join("");
-      const proTourBtns = TABS.map(([k, n]) =>
-        `<button type="button" data-gtab="${k}" data-gmode="pro" style="padding:6px 11px;font-size:11.5px;${(!simpleNow && k === activeTab) ? "border-color:var(--cs-accent);color:var(--cs-accent);font-weight:600" : ""}">${esc(n)}（${(GUIDE[k] || []).length}步）</button>`
-      ).join("");
-      mainSection = `<p style="margin:4px 0 9px;font-size:11.5px">先看一眼各页面是干嘛的，再点底下的页面按钮，就能直接用高亮框一步步指着屏幕教你：</p>
-      <div class="cs-list" style="margin:0 0 12px">${workflow.map(([h, p]) =>
-        `<div style="padding:9px 12px;border-radius:11px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da)"><strong style="font-size:12px;color:var(--cs-text,#2f2c2a)">${esc(h)}</strong><p style="margin:4px 0 0;font-size:11.5px;line-height:1.62;color:var(--cs-muted,#8c857e)">${esc(p)}</p></div>`
-      ).join("")}</div>
-      <div style="padding:10px 12px;border-radius:12px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da);margin-bottom:10px">
-        <strong style="font-size:12px;display:block;margin-bottom:6px;color:var(--cs-text,#2f2c2a)">极简版 5 页实景框选教学（点击即刻开始）：</strong>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${simpleTourBtns}</div>
-        <strong style="font-size:12px;display:block;margin-bottom:6px;color:var(--cs-text,#2f2c2a)">专业版 10 页完整实景框选教学（点击自动展开对应专业页）：</strong>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${proTourBtns}</div>
-      </div>
-      <label class="cs-switch" style="margin:6px 0 10px;color:var(--cs-text,#2f2c2a)"><input id="pd-autoguide-sw" type="checkbox" ${autoOn ? "checked" : ""}> 第一次点进没看过的页面时，自动弹出框选教学</label>`;
-    } else if (helpManualTab === "glossary") {
-      mainSection = `<p style="margin:4px 0 10px;font-size:11.5px">把所有听起来像天书的英文词和技术词，统统用生活里的大白话翻译一遍（点开分类就能看）：</p>
-      <div class="cs-list" style="margin-bottom:12px">${glossaryGroups.map(([gTitle, entries], gIdx) =>
-        `<details style="border:1px solid var(--cs-border,#e6e1da);border-radius:12px;background:var(--cs-bg,#f6f4f0);padding:8px 11px" ${gIdx === 0 ? "open" : ""}>
-          <summary style="cursor:pointer;font-weight:650;font-size:12.5px;color:var(--cs-text,#2f2c2a)">${esc(gTitle)}（${entries.length} 个词）</summary>
-          <div class="cs-list" style="margin-top:8px">${entries.map(([term, desc]) =>
-            `<div style="padding:9px 11px;border-radius:9px;background:var(--cs-panel,#fcfbf9);border:1px solid var(--cs-border,#e6e1da)">
-              <strong style="font-size:12px;color:var(--cs-accent,#8d7f77)">${esc(term)}</strong>
-              <p style="margin:5px 0 0;font-size:11.6px;line-height:1.65;white-space:pre-line;color:var(--cs-text,#2f2c2a)">${esc(desc)}</p>
-            </div>`
-          ).join("")}</div>
-        </details>`
-      ).join("")}</div>`;
-    } else {
-      mainSection = `<div class="cs-list" style="margin:6px 0 12px">${faqItems.map(([qTitle, aBody]) =>
-        `<div style="padding:10px 12px;border-radius:11px;background:var(--cs-bg,#f6f4f0);border:1px solid var(--cs-border,#e6e1da)">
-          <strong style="font-size:12px;color:var(--cs-text,#2f2c2a);display:block">${esc(qTitle)}</strong>
-          <p style="margin:5px 0 0;font-size:11.6px;line-height:1.66;white-space:pre-line;color:var(--cs-muted,#8c857e)">${esc(aBody)}</p>
-        </div>`
-      ).join("")}</div>`;
-    }
-
-    box.innerHTML = `<div class="pd-bubble" style="position:static;width:min(620px,95vw);max-width:620px;max-height:86vh;display:flex;flex-direction:column;padding:16px 18px">
-      <div class="cs-row" style="margin-bottom:8px;flex:none">
-        <h3 style="margin:0">Plot detector 零基础大白话指南</h3>
-        <button data-g="close" style="padding:4px 10px">×</button>
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;flex:none">
-        ${[
-          ["quickstart", "新手三分钟"],
-          ["guide", "全功能与实景教学"],
-          ["glossary", "黑话翻译词典"],
-          ["faq", "常见问题急救箱"]
-        ].map(([k, label]) => `<button type="button" data-htab="${k}" class="${helpManualTab === k ? "pd-main" : ""}" style="padding:6px 11px;border-radius:999px;font-size:11.5px">${label}</button>`).join("")}
-      </div>
-      <div style="flex:1;overflow-y:auto;min-height:0;padding-right:2px">${mainSection}</div>
-      <div class="cs-row" style="flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--cs-border,#e6e1da);flex:none">
-        <button data-g="reset-all">重看全部教学</button>
-        <div style="display:flex;gap:8px">
-          <button data-g="replay">框选讲讲当前页</button>
-          <button data-g="close" class="pd-main">看懂啦，关闭</button>
-        </div>
-      </div>
-    </div>`;
-    box.querySelector("#pd-autoguide-sw")?.addEventListener("change", e => {
-      data.settings.autoGuideOn = e.target.checked;
-      saveData();
-    });
-  };
-
-  renderHelpBody();
-  modalNode.appendChild(box);
-  box.addEventListener("click", e => {
-    e.stopPropagation();
-    const hTabBtn = e.target.closest("button[data-htab]");
-    if (hTabBtn) {
-      helpManualTab = hTabBtn.dataset.htab || "quickstart";
-      renderHelpBody();
-      return;
-    }
-    const tabBtn = e.target.closest("button[data-gtab]");
-    if (tabBtn) {
-      if (typeof syncCurrentTabDrafts === "function") syncCurrentTabDrafts();
-      const targetTab = tabBtn.dataset.gtab;
-      const gMode = tabBtn.dataset.gmode;
-      if (gMode === "simple" && typeof isSimpleUi === "function" && !isSimpleUi()) {
-        data.settings.uiSimpleMode = true;
-        saveData();
-        activeTab = targetTab;
-        render0();
-        if (typeof refreshStudioHeader === "function") tryCall(() => refreshStudioHeader(), null);
-      }
-      box.remove();
-      startTour(targetTab, gMode === "pro");
-      return;
-    }
-    const g = e.target.closest("button[data-g]")?.dataset?.g;
-    if (!g) return;
-    if (g === "reset-all") {
-      data.guidedV2 = {};
-      data.settings.autoGuideOn = true;
-      saveData();
-      box.remove();
-      toast("已为你重新开启全部页面的实景框选教学", "success");
-      startTour(activeTab);
-    } else if (g === "replay") {
-      box.remove();
-      startTour(activeTab);
-    } else if (g === "close") {
-      box.remove();
-    }
-  });
-};
 const render0 = renderTab;
 renderTab = () => {
   if (!modalNode) return;
@@ -8326,327 +7864,6 @@ function buildXrayHtml(rawText, floorId = lastAssistantId()) {
     <div class="pd-xr-box">${htmlParts.join("")}</div>`;
 }
 
-// -------- PNG 审稿配方海报（tEXt 元数据读写） --------
-function utf8ToBase64(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(bin);
-}
-function base64ToUtf8(b64) {
-  const bin = atob(String(b64 || "").trim());
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder("utf-8").decode(bytes);
-}
-function injectPngTextChunk(pngBuffer, keyword, textValue) {
-  const src = pngBuffer instanceof Uint8Array ? pngBuffer : new Uint8Array(pngBuffer);
-  if (src.length < 20 || src[0] !== 137 || src[1] !== 80) throw new Error("无效的 PNG 数据");
-  const enc = new TextEncoder();
-  const keyBytes = enc.encode(keyword);
-  const valBytes = enc.encode(textValue);
-  const chunkData = new Uint8Array(keyBytes.length + 1 + valBytes.length);
-  chunkData.set(keyBytes, 0);
-  chunkData[keyBytes.length] = 0;
-  chunkData.set(valBytes, keyBytes.length + 1);
-  const typeBytes = new Uint8Array([116, 69, 88, 116]); // tEXt
-  const crcInput = new Uint8Array(4 + chunkData.length);
-  crcInput.set(typeBytes, 0);
-  crcInput.set(chunkData, 4);
-  const crc = crc32Bytes(crcInput);
-  const fullChunk = new Uint8Array(12 + chunkData.length);
-  const dv = new DataView(fullChunk.buffer);
-  dv.setUint32(0, chunkData.length, false);
-  fullChunk.set(typeBytes, 4);
-  fullChunk.set(chunkData, 8);
-  dv.setUint32(8 + chunkData.length, crc, false);
-  let pos = 8, iendPos = src.length - 12;
-  const srcView = new DataView(src.buffer, src.byteOffset, src.byteLength);
-  while (pos + 12 <= src.length) {
-    const len = srcView.getUint32(pos, false);
-    if (pos + 12 + len > src.length) break;
-    const tp = String.fromCharCode(src[pos + 4], src[pos + 5], src[pos + 6], src[pos + 7]);
-    if (tp === "IEND") { iendPos = pos; break; }
-    pos += 12 + len;
-  }
-  const out = new Uint8Array(src.length + fullChunk.length);
-  out.set(src.subarray(0, iendPos), 0);
-  out.set(fullChunk, iendPos);
-  out.set(src.subarray(iendPos), iendPos + fullChunk.length);
-  return out;
-}
-function extractPngTextChunk(pngBuffer, keyword) {
-  const src = pngBuffer instanceof Uint8Array ? pngBuffer : new Uint8Array(pngBuffer);
-  if (src.length < 20 || src[0] !== 137 || src[1] !== 80) return null;
-  const dv = new DataView(src.buffer, src.byteOffset, src.byteLength);
-  let pos = 8;
-  while (pos + 12 <= src.length) {
-    const len = dv.getUint32(pos, false);
-    if (pos + 12 + len > src.length) break;
-    const tp = String.fromCharCode(src[pos + 4], src[pos + 5], src[pos + 6], src[pos + 7]);
-    if (tp === "tEXt") {
-      const slice = src.subarray(pos + 8, pos + 8 + len);
-      const nul = slice.indexOf(0);
-      if (nul > 0) {
-        const k = String.fromCharCode(...slice.subarray(0, nul));
-        if (k === keyword) {
-          let raw = "";
-          const val = slice.subarray(nul + 1);
-          for (let i = 0; i < val.length; i += 8192) raw += String.fromCharCode(...val.subarray(i, i + 8192));
-          return raw;
-        }
-      }
-    }
-    if (tp === "IEND") break;
-    pos += 12 + len;
-  }
-  return null;
-}
-async function exportRecipePng() {
-  const plan = resolvePlan(), rules = ruleSets(plan), t = data.settings.theme || DEFAULT_THEME;
-  const recipe = {
-    pd_recipe: "2.1.0",
-    exportedAt: new Date().toISOString(),
-    planName: plan.name,
-    styles: data.styles,
-    activeStyle: data.activeStyle,
-    activeStyleIds: data.activeStyleIds,
-    blacklists: data.blacklists,
-    profiles: data.profiles,
-    dialoguePrompts: data.dialoguePrompts,
-    silentQuestions: data.silentQuestions,
-    memConsolidatePresets: data.memConsolidatePresets,
-    storyToolPrompts: data.storyToolPrompts,
-    settings: {
-      intensity: data.settings.intensity,
-      hotLangScope: data.settings.hotLangScope,
-      hudTouchGuard: data.settings.hudTouchGuard,
-      banMode: data.settings.banMode,
-      banPreInjectOn: data.settings.banPreInjectOn,
-      banPreInjectSuggest: data.settings.banPreInjectSuggest,
-      banPreInjectDepth: data.settings.banPreInjectDepth,
-      banPreInjectRole: data.settings.banPreInjectRole,
-      liveBanScope: data.settings.liveBanScope,
-      liveBanHighlight: data.settings.liveBanHighlight,
-      liveBanAutoStopCount: data.settings.liveBanAutoStopCount,
-      liveBanAutoClean: data.settings.liveBanAutoClean,
-      quoteScope: data.settings.quoteScope,
-      replacements: data.settings.replacements,
-      protectedTerms: data.settings.protectedTerms,
-      autoProtectEntities: data.settings.autoProtectEntities,
-      ignoredEntityTerms: data.settings.ignoredEntityTerms,
-      hotMinFreq: data.settings.hotMinFreq,
-      hotScanFloors: data.settings.hotScanFloors,
-      hotIgnoredWords: data.settings.hotIgnoredWords,
-      protectedTags: data.settings.protectedTags,
-      memExtractTags: data.settings.memExtractTags,
-      memCustomTypes: data.settings.memCustomTypes,
-      memAutoMode: data.settings.memAutoMode,
-      memPrompt: data.settings.memPrompt,
-      memConsolidatePrompt: data.settings.memConsolidatePrompt,
-      memConsolidateStrictFmt: data.settings.memConsolidateStrictFmt,
-      memConsolidateBatchSize: data.settings.memConsolidateBatchSize,
-      memOnlyAiProse: data.settings.memOnlyAiProse,
-      memSkipRecentWindow: data.settings.memSkipRecentWindow,
-      memEpochEvery: data.settings.memEpochEvery,
-      memPreInjectLedger: data.settings.memPreInjectLedger,
-      loreIncludeLedger: data.settings.loreIncludeLedger,
-      proofExtraPrompt: data.settings.proofExtraPrompt,
-      xiaoyiAuto: data.settings.xiaoyiAuto,
-      xiaoyiAutoMode: data.settings.xiaoyiAutoMode,
-      xiaoyiName: data.settings.xiaoyiName,
-      xiaoyiMode: data.settings.xiaoyiMode,
-      xiaoyiFold: data.settings.xiaoyiFold,
-      xiaoyiDensity: data.settings.xiaoyiDensity,
-      xiaoyiUseCtx: data.settings.xiaoyiUseCtx,
-      xiaoyiUseCard: data.settings.xiaoyiUseCard,
-      xiaoyiPrompt: data.settings.xiaoyiPrompt,
-      dictOnlineOn: data.settings.dictOnlineOn,
-      dictAiMode: data.settings.dictAiMode,
-      qaSystemPrompt: data.settings.qaSystemPrompt,
-      dialRefOn: data.settings.dialRefOn,
-      dialPreInjectOn: data.settings.dialPreInjectOn,
-      qaPreInjectDepth: data.settings.qaPreInjectDepth,
-      qaPreInjectRole: data.settings.qaPreInjectRole,
-      qaPreInjectHeader: data.settings.qaPreInjectHeader,
-      qaAutoPreOn: data.settings.qaAutoPreOn,
-      qaAutoPreTrigger: data.settings.qaAutoPreTrigger,
-      qaAutoPreMode: data.settings.qaAutoPreMode,
-      qaAutoPreTimeout: data.settings.qaAutoPreTimeout,
-      qaAutoPreQuestions: data.settings.qaAutoPreQuestions,
-      dialPromptRefOn: data.settings.dialPromptRefOn,
-      dialPromptPreInjectOn: data.settings.dialPromptPreInjectOn,
-      vecScope: data.settings.vecScope,
-      vecQueryMode: data.settings.vecQueryMode,
-      vecQueryPrompt: data.settings.vecQueryPrompt,
-      vecRerankMode: data.settings.vecRerankMode,
-      vecAlphaSemantic: data.settings.vecAlphaSemantic,
-      vecTimeDecay: data.settings.vecTimeDecay,
-      vecCandidateK: data.settings.vecCandidateK,
-      vecTopK: data.settings.vecTopK,
-      vecMinScore: data.settings.vecMinScore,
-      vecSkipRecent: data.settings.vecSkipRecent,
-      vecNeighborSpan: data.settings.vecNeighborSpan,
-      vecMmrLambda: data.settings.vecMmrLambda,
-      vecTypeFilter: data.settings.vecTypeFilter,
-      loreMaxChars: data.settings.loreMaxChars,
-      vecInheritCharChats: data.settings.vecInheritCharChats,
-      vecInheritScope: data.settings.vecInheritScope,
-      vecOldChatWeight: data.settings.vecOldChatWeight,
-      vecAutoVaultOn: data.settings.vecAutoVaultOn,
-      vecProofRefOn: data.settings.vecProofRefOn,
-      vecGenInjectOn: data.settings.vecGenInjectOn,
-      autoStoryScan: data.settings.autoStoryScan,
-      storyToolCfg: data.settings.storyToolCfg,
-      theme: t,
-      skinFont: data.settings.skinFont || "",
-      flags: data.settings.flags || {}
-    }
-  };
-  const b64 = utf8ToBase64(JSON.stringify(recipe));
-  const cv = UI_DOC.createElement("canvas");
-  cv.width = 1200; cv.height = 720;
-  const ctx = cv.getContext("2d");
-  ctx.fillStyle = t.bg || "#f6f4f0";
-  ctx.fillRect(0, 0, 1200, 720);
-  ctx.fillStyle = t.panel || "#fcfbf9";
-  ctx.strokeStyle = t.border || "#e6e1da";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(48, 48, 1104, 624, 36);
-  else ctx.rect(48, 48, 1104, 624);
-  ctx.fill(); ctx.stroke();
-  ctx.fillStyle = t.accent || "#8d7f77";
-  ctx.fillRect(96, 106, 72, 8);
-  ctx.fillStyle = t.muted || "#8c857e";
-  ctx.font = "600 22px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
-  ctx.fillText("PLOT DETECTOR 2.1.0 · 审稿配方卡 (PNG 元数据直导)", 96, 152);
-  ctx.fillStyle = t.text || "#2f2c2a";
-  ctx.font = "bold 52px Georgia,'Songti SC',serif";
-  ctx.fillText((plan.style?.name || plan.name || "默认审稿配方").slice(0, 18), 96, 230);
-  const pills = [
-    `校对强度：${LEVELS[plan.intensity]?.[0] || "标准"}`,
-    `强制禁词：${rules.force.length} 条`,
-    `建议优化：${rules.suggest.length} 条`,
-    `保护词：${rules.protect.length} 条`,
-    `对白提示词：${(data.dialoguePrompts || []).length} 份`
-  ];
-  ctx.font = "500 24px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
-  let px = 96, py = 300;
-  for (const p of pills) {
-    const w = ctx.measureText(p).width + 44;
-    if (px + w > 1080) { px = 96; py += 62; }
-    ctx.fillStyle = t.bg || "#f6f4f0";
-    ctx.strokeStyle = t.border || "#e6e1da";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(px, py - 34, w, 48, 24); else ctx.rect(px, py - 34, w, 48);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = t.text || "#2f2c2a";
-    ctx.fillText(p, px + 22, py - 2);
-    px += w + 16;
-  }
-  const excerpt = (plan.style?.content || "包含禁词表、保护规则、角色对白提示词模板与校对开关配置。").replace(/\s+/g, " ").slice(0, 86);
-  ctx.fillStyle = t.muted || "#8c857e";
-  ctx.font = "24px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
-  ctx.fillText("配方摘要：" + excerpt.slice(0, 42), 96, 465);
-  if (excerpt.length > 42) ctx.fillText(excerpt.slice(42, 84) + (excerpt.length > 84 ? "…" : ""), 96, 503);
-  const swColors = [t.bg, t.panel, t.accent, t.active, t.text];
-  swColors.forEach((col, idx) => {
-    ctx.fillStyle = col || "#8d7f77";
-    ctx.beginPath(); ctx.arc(116 + idx * 46, 595, 16, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = t.border || "#e6e1da"; ctx.lineWidth = 2; ctx.stroke();
-  });
-  ctx.fillStyle = t.muted || "#8c857e";
-  ctx.font = "21px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
-  ctx.fillText("将此 PNG 图片直接导入 Plot detector「设置」页即可一键装载全套配方", 360, 602);
-  const blob = await new Promise(res => cv.toBlob(res, "image/png"));
-  if (!blob) throw new Error("画布生成 PNG 失败");
-  const buf = await readFileBytes(blob);
-  const outBytes = injectPngTextChunk(buf, "pd_recipe", b64);
-  const url = URL.createObjectURL(new Blob([outBytes], { type: "image/png" }));
-  const a = UI_DOC.createElement("a");
-  a.href = url;
-  a.download = `审稿配方_${(plan.style?.name || plan.name || "默认").replace(/[\\/:*?"<>|]/g, "_")}.png`;
-  UI_DOC.body.appendChild(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
-  toast("已生成 PNG 审稿配方海报（内嵌完整规则元数据）", "success");
-}
-async function importRecipePngFile(fileObj) {
-  const buf = await readFileBytes(fileObj);
-  const b64 = extractPngTextChunk(buf, "pd_recipe");
-  if (!b64) throw new Error("该 PNG 图片中未检测到 Plot detector 审稿配方元数据");
-  const recipe = JSON.parse(base64ToUtf8(b64));
-  if (!recipe || !recipe.pd_recipe) throw new Error("配方元数据格式无法识别");
-  const byId = (oldArr, newArr) => {
-    const map = new Map((oldArr || []).map(x => [x.id || x.name, x]));
-    for (const item of (newArr || [])) map.set(item.id || item.name, item);
-    return [...map.values()];
-  };
-  data.styles = byId(data.styles, recipe.styles);
-  data.blacklists = byId(data.blacklists, (recipe.blacklists || []).filter(b => !isLegacyBuiltinBlacklist(b))).filter(b => !isLegacyBuiltinBlacklist(b));
-  if (Array.isArray(recipe.dialoguePrompts) && recipe.dialoguePrompts.length) {
-    data.dialoguePrompts = byId(data.dialoguePrompts, recipe.dialoguePrompts);
-    if (!data.dialoguePrompts.some(p => p.id === data.settings.activeDialPromptId)) {
-      data.settings.activeDialPromptId = data.dialoguePrompts[0]?.id || "";
-    }
-  }
-  if (Array.isArray(recipe.memConsolidatePresets) && recipe.memConsolidatePresets.length) {
-    data.memConsolidatePresets = byId(data.memConsolidatePresets, recipe.memConsolidatePresets);
-  }
-  if (Array.isArray(recipe.silentQuestions) && recipe.silentQuestions.length) {
-    data.silentQuestions = byId(data.silentQuestions, recipe.silentQuestions);
-    if (!data.silentQuestions.some(p => p.id === data.settings.activeSilentQId)) {
-      data.settings.activeSilentQId = data.silentQuestions[0]?.id || "";
-    }
-  }
-  if (recipe.storyToolPrompts && typeof recipe.storyToolPrompts === "object") {
-    for (const tk of STORY_TOOL_KEYS) {
-      if (Array.isArray(recipe.storyToolPrompts[tk]) && recipe.storyToolPrompts[tk].length) {
-        data.storyToolPrompts[tk] = byId(data.storyToolPrompts[tk], recipe.storyToolPrompts[tk]);
-        getStoryToolCfg(tk);
-      }
-    }
-  }
-  if (Array.isArray(recipe.activeStyleIds) && recipe.activeStyleIds.length) {
-    data.activeStyleIds = [...new Set(recipe.activeStyleIds.map(String).filter(id => data.styles.some(s => s.id === id)))];
-    data.activeStyle = data.activeStyleIds[0] || "";
-  } else if (recipe.activeStyle && data.styles.some(s => s.id === String(recipe.activeStyle))) {
-    data.activeStyle = String(recipe.activeStyle);
-    data.activeStyleIds = [data.activeStyle];
-  }
-  if (Array.isArray(recipe.profiles) && recipe.profiles.length) {
-    data.profiles = byId(data.profiles, recipe.profiles);
-    data.profiles.forEach(p => {
-      p.styleIds = Array.isArray(p.styleIds) ? [...new Set(p.styleIds.map(String).filter(id => data.styles.some(s => s.id === id)))] : (p.styleId && data.styles.some(s => s.id === p.styleId) ? [String(p.styleId)] : []);
-      p.styleId = p.styleIds[0] || "";
-    });
-  }
-  if (recipe.settings) {
-    const rs = recipe.settings;
-    for (const k of ["intensity", "hotLangScope", "hotMinFreq", "hotScanFloors", "autoProtectEntities", "hudTouchGuard", "banMode", "banPreInjectOn", "banPreInjectSuggest", "banPreInjectDepth", "banPreInjectRole", "liveBanScope", "liveBanHighlight", "liveBanAutoStopCount", "liveBanAutoClean", "quoteScope", "skinFont", "memExtractTags", "memAutoMode", "memPrompt", "memConsolidatePrompt", "memConsolidateStrictFmt", "memConsolidateBatchSize", "memOnlyAiProse", "memSkipRecentWindow", "memEpochEvery", "memPreInjectLedger", "loreIncludeLedger", "proofExtraPrompt", "xiaoyiAuto", "xiaoyiAutoMode", "xiaoyiName", "xiaoyiMode", "xiaoyiFold", "xiaoyiDensity", "xiaoyiUseCtx", "xiaoyiUseCard", "xiaoyiPrompt", "dictOnlineOn", "dictAiMode", "qaSystemPrompt", "dialRefOn", "dialPreInjectOn", "qaPreInjectDepth", "qaPreInjectRole", "qaPreInjectHeader", "qaAutoPreOn", "qaAutoPreTrigger", "qaAutoPreMode", "qaAutoPreTimeout", "qaAutoPreQuestions", "dialPromptRefOn", "dialPromptPreInjectOn", "vecScope", "vecQueryMode", "vecQueryPrompt", "vecRerankMode", "vecAlphaSemantic", "vecTimeDecay", "vecCandidateK", "vecTopK", "vecMinScore", "vecSkipRecent", "vecNeighborSpan", "vecMmrLambda", "vecTypeFilter", "loreMaxChars", "vecInheritCharChats", "vecInheritScope", "vecOldChatWeight", "vecAutoVaultOn", "vecProofRefOn", "vecGenInjectOn", "autoStoryScan"]) {
-      if (rs[k] !== undefined) data.settings[k] = rs[k];
-    }
-    if (rs.storyToolCfg && typeof rs.storyToolCfg === "object") {
-      data.settings.storyToolCfg = { ...(data.settings.storyToolCfg || {}), ...rs.storyToolCfg };
-    }
-    if (Array.isArray(rs.memCustomTypes) && rs.memCustomTypes.length) data.settings.memCustomTypes = rs.memCustomTypes;
-    if (rs.theme) {
-      data.settings.theme = normalizeThemeObj({ ...data.settings.theme, ...rs.theme });
-      data.settings.importedCss = "";
-    }
-    if (rs.replacements) data.settings.replacements = { ...data.settings.replacements, ...rs.replacements };
-    if (Array.isArray(rs.protectedTerms)) data.settings.protectedTerms = [...new Set([...data.settings.protectedTerms, ...rs.protectedTerms])];
-    if (Array.isArray(rs.protectedTags) && rs.protectedTags.length) {
-      const cleanTags = rs.protectedTags.map(t => String(t ?? "").replace(/^[<\[\/]+|[>\]\/]+$/g, "").trim()).filter(Boolean);
-      data.settings.protectedTags = [...new Set([...(data.settings.protectedTags || []), ...cleanTags])];
-    }
-    if (rs.flags) data.settings.flags = { ...(data.settings.flags || {}), ...rs.flags };
-  }
-  csRuleDraft = null; editingStyleDraft = null; editingDialRuleDraft = null; if (typeof homeCostDraft !== "undefined") homeCostDraft = null;
-  saveData(); renderTab(); applyTheme();
-  toast(`已从海报装载配方：${recipe.planName || fileObj.name}`, "success");
-}
 
 // -------- 总结提取的多层摘要后推送至酒馆原生世界书 --------
 async function pushMemoryToLorebook(silent = false) {
@@ -10043,39 +9260,7 @@ function extractParagraphsForXiaoyi(floorId, rawText = "") {
     .filter(isValidProseParaText)
     .map((text, idx) => ({ pIdx: idx, text }));
 }
-function resolveTargetCountRange(paraCount) {
-  const dens = data.settings.xiaoyiDensity || "pick";
-  if (dens === "single" || paraCount <= 1) return [1, 1];
-  if (dens === "rich") return [Math.min(3, paraCount), Math.min(5, paraCount)];
-  return [Math.min(2, paraCount), Math.min(3, paraCount)];
-}
-function buildXiaoyiSystemPrompt(minCnt, maxCnt, nameProf) {
-  const s = data.settings;
-  const xyName = getXiaoyiName();
-  const modeKey = s.xiaoyiMode || "roast";
-  const modeObj = XIAOYI_MODES.find(m => m[0] === modeKey) || XIAOYI_MODES[0];
-  const customRule = String(s.xiaoyiPrompt || "").trim();
-  const charGuard = (nameProf?.isChineseStory && nameProf?.preferredCjkChar && nameProf?.forbiddenEnNames?.length)
-    ? `正文中角色统一使用中文名「${nameProf.preferredCjkChar}」，批注中切勿使用英文名（${nameProf.forbiddenEnNames.join("/")}）。`
-    : "严格沿用正文中实际出现的角色名字与称谓。";
-
-  return `你是「${xyName}」，一位陪在读者身旁一起读故事的单人伴读搭子与书页随笔批注人。
-【核心人设与口吻：${modeObj[1]}】
-${modeKey === "custom" ? (customRule || "以自然鲜活、有灵气的单人伴读视角写下简短眉批或吐槽。") : modeObj[2]}
-${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${customRule}` : ""}
-
-【硬性铁律】
-1. 严格单人视角：全程只有你（${xyName}）一个人发言！严禁写成多人弹幕、论坛盖楼、群聊小剧场、盖楼编号或分饰多角。
-2. 拒绝复述剧情：不要概括段落大意，直接针对该段最妙、最反差、最暗流涌动或最有槽点的细节落笔；每条控制在 20~75 字之间，言简意赅、留有余味。
-3. 纯净文字质感：严禁使用任何 Emoji 表情符号，不滥用感叹号堆砌。${charGuard}
-4. 数量与定位：请从给出的编号段落中挑选最值得落笔的 ${minCnt === maxCnt ? `${minCnt}` : `${minCnt}~${maxCnt}`} 个不同段落进行穿插批注（不必每段都评）。
-
-【输出格式】
-严格只输出一个合法 JSON 数组，不要输出任何开场白、代码块以外的解释文字：
-[
-  {"p": 段落编号数字, "quote": "该段中被你盯上的原文短句(8~22字)", "note": "你的单人吐槽或随笔内容"}
-]`;
-}
+let resolveTargetCountRange = () => [2, 3], buildXiaoyiSystemPrompt = () => "";
 function parseXiaoyiNotesOutput(rawAns, paras) {
   const cleaned = cleanAnalysisAnswer(rawAns);
   const stripEmoji = str => String(str || "").replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "").trim();
@@ -10138,28 +9323,7 @@ function parseXiaoyiNotesOutput(rawAns, paras) {
   }
   return results.sort((a, b) => a.pIdx - b.pIdx);
 }
-function buildXiaoyiCoGenPrompt() {
-  const s = data.settings;
-  const xyName = getXiaoyiName();
-  const modeKey = s.xiaoyiMode || "roast";
-  const modeObj = XIAOYI_MODES.find(m => m[0] === modeKey) || XIAOYI_MODES[0];
-  const customRule = String(s.xiaoyiPrompt || "").trim();
-  const dens = s.xiaoyiDensity || "pick";
-  const densDesc = dens === "single"
-    ? "挑选最点睛的 1 个正文自然段"
-    : dens === "rich"
-      ? "挑选最值得品评的 3~5 个不同正文自然段"
-      : "挑选最值得落笔的 2~3 个不同正文自然段";
-  const personaText = modeKey === "custom"
-    ? (customRule || "以自然鲜活、有灵气的单人伴读视角写下简短眉批或吐槽。")
-    : (modeObj[2] + (customRule ? ` 补充偏好：${customRule}` : ""));
-  return `[伴读随笔同步穿插协议（与本轮正文同次输出）]
-请正常撰写完整的小说正文（保持原有叙事篇幅、文风与节奏不变，切勿因附带批注而压缩正文）。在输出正文自然段的过程中，请同时以单人伴读人「${xyName}」的身份，${densDesc}，直接在该自然段结束换行后紧跟输出一行折叠批注标签，随后换行继续写下一段正文：
-<details class="pd-xy-raw"><summary>${xyName}</summary>此处写${xyName}的单人吐槽或随笔（18~65字）</details>
-【${xyName}口吻：${modeObj[1]}】${personaText}
-【硬性边界】1. 全程仅限「${xyName}」单人发言（严禁多人弹幕、论坛盖楼或小剧场）；2. 严禁使用任何 Emoji 表情符号；3. 不复述段落大意，直接点破人物言行反差、潜台词或细节余味；4. 批注标签仅放在正文自然段下方，严禁放入 <thinking> 思维链、剧情摘要块或状态栏内部。`;
-}
-
+let buildXiaoyiCoGenPrompt = () => "";
 function syncXiaoyiPreGenInjection(genType = "normal") {
   if (typeof injectPrompts !== "function") return;
   const s = data.settings;
@@ -12289,175 +11453,7 @@ function readLiveMesSelection() {
   };
 }
 
-function positionSelPop(p, rect) {
-  if (!p || !rect) return;
-  const pw = p.offsetWidth || 260, ph = p.offsetHeight || 36;
-  const left = Math.max(8, Math.min(HOST_WIN.innerWidth - pw - 8, rect.left + rect.width / 2 - pw / 2));
-  let top;
-  if (lastSelWasTouch) {
-    // 移动端优先置于选区下方 32px，避开上方系统原生「复制/全选」菜单与下方选区水滴手柄
-    const belowTop = rect.bottom + 32;
-    top = (belowTop + ph <= HOST_WIN.innerHeight - 10)
-      ? belowTop
-      : Math.max(8, rect.top - ph - 14);
-  } else {
-    top = rect.top > ph + 16 ? rect.top - ph - 10 : Math.min(HOST_WIN.innerHeight - ph - 8, rect.bottom + 10);
-  }
-  p.style.left = `${Math.round(left)}px`;
-  p.style.top = `${Math.round(top)}px`;
-}
-
-function ensureSelPop() {
-  if (!isScriptAlive()) { cleanupPdInstance(); return null; }
-  let pop = UI_DOC.getElementById("pd-sel-pop");
-  if (!pop) {
-    ensureHostStyle();
-    pop = UI_DOC.createElement("div");
-    pop.id = "pd-sel-pop";
-    pop.dataset.pdInst = PD_INSTANCE_ID;
-    pop.innerHTML = [["__dict__","查词"],["换个说法","换说法"],["去除AI套话与翻译腔，改为自然具象表达","去AI味"],["扩写感官与动作细节","扩细节"],["精简压缩冗余修饰","精简"],["__custom__","自定义…"],["__xiaoyi__","小意评"],["__protect__","+保护"],["__ban__","+禁词"]].map(([m, label]) =>
-      `<button data-selact="${esc(m)}">${label}</button>`).join("");
-    const lockLiveBeforeTap = e => {
-      isPressingSelPop = true;
-      lastSelPopTouchAt = Date.now();
-      const live = readLiveMesSelection();
-      if (live) selCtx = live;
-      lockedSelCtxForTap = selCtx ? { ...selCtx } : null;
-      if (e.type === "mousedown" || (e.type === "pointerdown" && e.pointerType !== "touch")) {
-        e.preventDefault();
-      }
-    };
-    pop.addEventListener("pointerdown", lockLiveBeforeTap, true);
-    pop.addEventListener("touchstart", lockLiveBeforeTap, { capture: true, passive: true });
-    pop.addEventListener("mousedown", e => e.preventDefault());
-    pop.addEventListener("click", e => {
-      isPressingSelPop = false;
-      const b = e.target.closest("button[data-selact]");
-      const liveNow = readLiveMesSelection();
-      const snapCtx = liveNow
-        ? { ...liveNow }
-        : (lockedSelCtxForTap ? { ...lockedSelCtxForTap } : (selCtx ? { ...selCtx } : null));
-      lockedSelCtxForTap = null;
-      if (!b || !snapCtx) return;
-      selCtx = snapCtx;
-      let mode = b.dataset.selact;
-      const btnLabel = b.textContent;
-      pop.style.display = "none";
-      if (mode === "__dict__") {
-        const w = snapCtx.text.trim();
-        if (!w) return;
-        openDictFromSelection(snapCtx);
-        return;
-      }
-      if (mode === "__xiaoyi__") {
-        const w = snapCtx.text.trim();
-        if (!w) return;
-        generateXiaoyiForSnippet(snapCtx.id, w);
-        return;
-      }
-      if (mode === "__protect__") {
-        const w = snapCtx.text.trim();
-        if (!w || w.length > 32) return toast("选中保护词建议在 32 字以内", "warning");
-        data.settings.protectedTerms = [...new Set([...(data.settings.protectedTerms || []), w])];
-        data.settings.ignoredEntityTerms = (data.settings.ignoredEntityTerms || []).filter(x => x !== w);
-        if (typeof csRuleDraft !== "undefined" && csRuleDraft) delete csRuleDraft.protect;
-        saveData();
-        return toast(`已加入最高优先级保护词：「${w}」（不会误改且已从重复热区剔除）`, "success");
-      }
-      if (mode === "__ban__") {
-        const w = snapCtx.text.trim();
-        if (!w) return;
-        if (w.length > 40) return toast("选中词条过长（建议40字以内）", "warning");
-        let l = data.blacklists.find(x => x.manual && x.level === "force");
-        if (!l) { l = { id: uid(), name: "手动强制词", words: [], level: "force", manual: true, enabled: true }; data.blacklists.push(l); }
-        l.enabled = true;
-        l.words = [...new Set([...l.words, w])];
-        saveData();
-        return toast(`已加入强制禁词：「${w}」`, "success");
-      }
-      if (mode === "__custom__") {
-        const customAsk = UI_DOC.defaultView.prompt("输入对选中文本的改写要求：", data.settings.selectCustomPrompt || "");
-        if (!customAsk || !customAsk.trim()) return;
-        mode = customAsk.trim();
-        data.settings.selectCustomPrompt = mode;
-        saveData();
-      }
-      const mObj = getChatMessages(snapCtx.id)[0];
-      const full = msgText(mObj), key = chatKey();
-      const range = locateSliceInRaw(full, snapCtx.text, snapCtx.ratio);
-      if (!range) return toast("选区跨越复杂渲染宏，请在面板「修订 → 划词处理」中操作", "warning");
-      const [start, end] = range;
-      const { out, tokens } = maskStructures(full.slice(start, end));
-      const recentCtx = snapCtx.id > 0 ? transcript(messagesBetween(Math.max(0, snapCtx.id - 6), snapCtx.id - 1)).slice(-4000) : "";
-      const localNameProf = resolveCharNameProfile(recentCtx, full);
-      const guard = typeof buildLocalEditGuardBlock === "function" ? buildLocalEditGuardBlock(full, snapCtx.id) : "";
-      toast(`正在处理选区（${btnLabel}）…`, "info");
-      enqueue("原位划词", async () => {
-        const rawAns = enforceCharNameConsistency(out, cleanAnswer(await callAI(`对用户给出的小说片段执行以下改写要求：「${mode}」。硬性底线：不改事实、不新增未发生剧情，保留选区原有的角色真名（勿降级为代词或蹦出英文名），占位符原样保留，只直接输出改后片段本身。${guard}`, out, "原位划词")), localNameProf);
-        const r = unmask(rawAns, tokens, out);
-        if (r === null) throw new Error("标签或变量结构被改动，已放弃替换");
-        if (chatKey() === key) {
-          const ok = await writeBack(snapCtx.id, full, full.slice(0, start) + r + full.slice(end), `原位:${btnLabel}`);
-          if (ok) { toast("选区已无感更新（可随时撤销）", "success"); scheduleHudRefresh(); }
-        }
-      });
-    });
-    UI_DOC.body.appendChild(pop);
-  }
-  return pop;
-}
-
-function onHostSelectionChange() {
-  if (!isScriptAlive()) { cleanupPdInstance(); return; }
-  if (!F("floatSelect") && !F("dictLookup")) return;
-  // 0ms 同步刷新实时选区文本，拖动系统水滴手柄的每一帧都即时更新 selCtx，杜绝旧词残留
-  const live = readLiveMesSelection();
-  if (live) {
-    selCtx = live;
-  } else if (isPressingSelPop || Date.now() - lastSelPopTouchAt < 420) {
-    return;
-  }
-  onHostSelectionCheck(null);
-}
-
-function onHostSelectionCheck(e) {
-  if (!isScriptAlive()) { cleanupPdInstance(); return; }
-  if (e?.type === "touchend") lastSelWasTouch = true;
-  else if (e?.type === "mouseup" && Date.now() - lastSelPopTouchAt > 500) lastSelWasTouch = false;
-  const pop = UI_DOC.getElementById("pd-sel-pop");
-  if (!F("floatSelect") && !F("dictLookup")) { if (pop) pop.style.display = "none"; return; }
-  if (e?.target?.closest?.("#pd-sel-pop,#pd-dict-pop")) {
-    lastSelPopTouchAt = Date.now();
-    return;
-  }
-  const liveImmediate = readLiveMesSelection();
-  if (liveImmediate) selCtx = liveImmediate;
-  safeClearTimer(selCheckTimer);
-  const delayMs = e === null ? 30 : 25;
-  selCheckTimer = setTimeout(() => {
-    if (!isScriptAlive()) { cleanupPdInstance(); return; }
-    const p = ensureSelPop();
-    if (!p) return;
-    const dictBtn = p.querySelector('button[data-selact="__dict__"]');
-    if (dictBtn) dictBtn.style.display = F("dictLookup") ? "" : "none";
-    p.querySelectorAll('button[data-selact]:not([data-selact="__dict__"])').forEach(btnEl => {
-      btnEl.style.display = F("floatSelect") ? "" : "none";
-    });
-    const live = readLiveMesSelection();
-    if (!live) {
-      if (isPressingSelPop || Date.now() - lastSelPopTouchAt < 420) return;
-      isPressingSelPop = false;
-      p.style.display = "none";
-      selCtx = null;
-      return;
-    }
-    selCtx = live;
-    if (!live.rect) return;
-    p.style.display = "flex";
-    positionSelPop(p, live.rect);
-  }, delayMs);
-}
-
+let positionSelPop = () => {}, ensureSelPop = () => null, onHostSelectionChange = () => {}, onHostSelectionCheck = () => {};
 // -------- 宿主页面组件 2.5：正文手动查词与成语释义卡片（本地缓存 + 世界书设定 + 在线词典/维基词典 + AI 语境兜底） --------
 const BUILTIN_LITERARY_DICT = {
   "不动声色": ["bù dòng shēng sè", "在紧急或微妙情况下不说话、不流露感情，形容神态镇静自若。", "宋·欧阳修《相州昼锦堂记》：“垂绅正笏，不动声色，而措天下于泰山之安。”"],
@@ -12893,18 +11889,6 @@ async function fetchOnlineDictionaryEntry(term) {
   return { p, m, o, src };
 }
 
-function getCaretPointNodeOffset(clientX, clientY) {
-  if (typeof UI_DOC.caretRangeFromPoint === "function") {
-    const r = tryCall(() => UI_DOC.caretRangeFromPoint(clientX, clientY), null);
-    if (r && r.startContainer) return { node: r.startContainer, offset: r.startOffset };
-  }
-  if (typeof UI_DOC.caretPositionFromPoint === "function") {
-    const pos = tryCall(() => UI_DOC.caretPositionFromPoint(clientX, clientY), null);
-    if (pos && pos.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
-  }
-  return null;
-}
-
 function analyzeFocalTermInClause(clause, cIdx, preferSel = "") {
   const s = String(clause || "");
   if (!s) return { term: "", span: [0, 0], candidates: [] };
@@ -13030,125 +12014,6 @@ function analyzeFocalTermInClause(clause, cIdx, preferSel = "") {
     term: best.sub,
     span: [best.start, best.end],
     candidates: scored.slice(0, 4).map(x => ({ term: x.sub, span: [x.start, x.end] }))
-  };
-}
-
-function extractFocalTermAtPoint(clientX, clientY, mesText) {
-  if (!mesText) return null;
-  const sel = HOST_WIN.getSelection?.();
-  let selText = "", selRect = null;
-  if (sel && !sel.isCollapsed && sel.rangeCount) {
-    const aEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
-    if (aEl && mesText.contains(aEl)) {
-      const st = sel.toString().trim();
-      if (st.length >= 1 && st.length <= 10) {
-        selText = st;
-        const sr = sel.getRangeAt(0).getBoundingClientRect();
-        if (sr.width || sr.height) selRect = sr;
-      }
-    }
-  }
-
-  const pt = getCaretPointNodeOffset(clientX, clientY);
-  let tNode = pt?.node || null, tOff = pt?.offset ?? 0;
-  if (tNode && tNode.nodeType === 1) {
-    const child = tNode.childNodes[tOff] || tNode.childNodes[Math.max(0, tOff - 1)];
-    if (child?.nodeType === 3) {
-      tNode = child;
-      tOff = 0;
-    }
-  }
-  if (!tNode || tNode.nodeType !== 3 || !mesText.contains(tNode)) {
-    if (selText) {
-      return {
-        term: selText,
-        candidates: [{ term: selText, span: [0, selText.length] }],
-        clause: selText,
-        span: [0, selText.length],
-        contextSentence: selText,
-        rect: selRect || { left: clientX - 12, right: clientX + 12, top: clientY - 12, bottom: clientY + 12, width: 24, height: 24 }
-      };
-    }
-    return null;
-  }
-
-  const nodeStr = tNode.nodeValue || "";
-  if (!nodeStr.trim()) return null;
-
-  // 校验触点距离真实字形包围盒不超过 42px，防止长按段落空白边距误触发
-  const probeIdx = Math.max(0, Math.min(nodeStr.length - 1, tOff >= nodeStr.length ? nodeStr.length - 1 : tOff));
-  let glyphRect = selRect;
-  try {
-    const rg = UI_DOC.createRange();
-    rg.setStart(tNode, probeIdx);
-    rg.setEnd(tNode, Math.min(nodeStr.length, probeIdx + 1));
-    const gr = rg.getBoundingClientRect();
-    if (gr.width || gr.height) {
-      const dx = clientX < gr.left ? (gr.left - clientX) : clientX > gr.right ? (clientX - gr.right) : 0;
-      const dy = clientY < gr.top ? (gr.top - clientY) : clientY > gr.bottom ? (clientY - gr.bottom) : 0;
-      if (!selText && Math.hypot(dx, dy) > 42) return null;
-      glyphRect = gr;
-    }
-  } catch {}
-
-  // 汇总所在段落的全部纯文本以防行内标签切碎四字成语
-  const blockEl = tNode.parentElement?.closest?.("p,blockquote,li") || mesText;
-  const walker = UI_DOC.createTreeWalker(blockEl, 4);
-  let paraText = "", globalIdx = -1, wn;
-  while ((wn = walker.nextNode())) {
-    if (wn.parentElement?.closest?.(".pd-xiaoyi-note,.pd-xiaoyi-fallback,.pd-inline-hud,.pd-inline-drawer,script,style,code,pre,summary")) continue;
-    if (wn === tNode) globalIdx = paraText.length + probeIdx;
-    paraText += wn.nodeValue || "";
-  }
-  if (globalIdx < 0 || !paraText.trim()) return null;
-
-  // 若压在标点或空格上，就近微移 1 字寻找实词字符
-  const isWordCh = ch => /[\u4e00-\u9fffA-Za-z0-9]/.test(ch || "");
-  if (!isWordCh(paraText[globalIdx])) {
-    if (globalIdx > 0 && isWordCh(paraText[globalIdx - 1])) globalIdx--;
-    else if (globalIdx + 1 < paraText.length && isWordCh(paraText[globalIdx + 1])) globalIdx++;
-    else return null;
-  }
-
-  // 提取当前完整原句作为语境参考
-  let sLeft = globalIdx, sRight = globalIdx;
-  while (sLeft > 0 && !/[。！？!?\n]/.test(paraText[sLeft - 1]) && globalIdx - sLeft < 75) sLeft--;
-  while (sRight < paraText.length && !/[。！？!?\n]/.test(paraText[sRight]) && sRight - globalIdx < 75) sRight++;
-  if (sRight < paraText.length && /[。！？!?]/.test(paraText[sRight])) sRight++;
-  const contextSentence = paraText.slice(sLeft, sRight).replace(/\s+/g, " ").trim();
-
-  // 英文单词分支
-  if (/[A-Za-z]/.test(paraText[globalIdx])) {
-    let wL = globalIdx, wR = globalIdx + 1;
-    while (wL > 0 && /[A-Za-z'-]/.test(paraText[wL - 1])) wL--;
-    while (wR < paraText.length && /[A-Za-z'-]/.test(paraText[wR])) wR++;
-    const enWord = paraText.slice(wL, wR).replace(/^['-]+|['-]+$/g, "");
-    if (enWord.length < 2) return null;
-    return {
-      term: enWord,
-      candidates: [{ term: enWord, span: [0, enWord.length] }],
-      clause: enWord,
-      span: [0, enWord.length],
-      contextSentence,
-      rect: glyphRect || { left: clientX - 10, right: clientX + 10, top: clientY - 10, bottom: clientY + 10, width: 20, height: 20 }
-    };
-  }
-
-  // 中文连续分句分支
-  let cL = globalIdx, cR = globalIdx + 1;
-  while (cL > 0 && /[\u4e00-\u9fff]/.test(paraText[cL - 1]) && globalIdx - cL < 24) cL--;
-  while (cR < paraText.length && /[\u4e00-\u9fff]/.test(paraText[cR]) && cR - globalIdx < 24) cR++;
-  const clause = paraText.slice(cL, cR);
-  const analysis = analyzeFocalTermInClause(clause, globalIdx - cL, selText);
-  if (!analysis.term) return null;
-
-  return {
-    term: analysis.term,
-    candidates: analysis.candidates,
-    clause,
-    span: analysis.span,
-    contextSentence,
-    rect: glyphRect || { left: clientX - 10, right: clientX + 10, top: clientY - 10, bottom: clientY + 10, width: 20, height: 20 }
   };
 }
 
@@ -13839,7 +12704,6 @@ let selectedFloorId = null;
 let selectedChatKey = "";
 let batchState = { chat: "", running: false, stop: false, status: "" };
 let batchStaging = false;
-let fetchedModels = [];
 let apiStatusMsg = "";
 
 function assistantFloors() {
@@ -15586,20 +14450,6 @@ function renderLiveBanRuleCard(simple = false) {
   );
 }
 
-VIEWS.rules = () => {
-  if (isSimpleUi()) return renderLiveBanRuleCard(true) + prevViews.rules();
-  const scopeCard = modCard(
-    "dialogueSafe",
-    "旁白 / 台词双轨隔离（引号感知）",
-    "自动识别中英文引号内的角色台词，避免旁白标点/词汇禁令把人物对话改成死板书面语",
-    () => `<label style="margin-top:0">引号内角色台词（“…” / 「…」 / 『…』 / "..."）放行范围</label>
-      <select id="pd-quotescope">${options([["punct","仅标点禁词放行台词（推荐：只在旁白严控问号/叹号/省略号/破折号）"],["words","全部禁词均放行台词（仅审查引号外旁白叙述）"]], data.settings.quoteScope || "punct")}</select>
-      ${acts(btn("pd-quotescope-save", "保存双轨范围", "soft"))}`,
-    "rules-scope"
-  );
-  return renderLiveBanRuleCard(false) + scopeCard + prevViews.rules();
-};
-
 VIEWS.flags = () => {
   const swTile = (k, title, desc) => `<div class="pd-sw-tile"><div class="pd-sw-meta"><strong>${esc(title)}</strong><span>${esc(desc)}</span></div>${pillSw(k, title)}</div>`;
   const coreGrid = `<div class="pd-sw-grid">
@@ -15744,122 +14594,6 @@ VIEWS.edit = () => {
   return simpleFloorCard + simpleXiaoyiCard + quickUndoCard + quickExportCard;
 };
 
-VIEWS.story = () => {
-  const st = chatState(), s = data.settings;
-  const rawList = st.floorSummaries || [];
-  const pendRawCnt = rawList.filter(e => !e.consolidated).length;
-  const sumCnt = (st.memory || []).filter(e => e.type !== "桥段").length;
-
-  if (isSimpleUi()) {
-    return card("剧情记忆提炼与世界书同步", `<p class="cs-muted" style="margin:0 0 10px">先提取保留每楼原摘要，累积后由 AI 归纳为精炼阶段纪要，再同步至酒馆世界书。</p>
-      <div style="padding:8px 11px;margin-bottom:10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border);display:flex;gap:14px;flex-wrap:wrap">
-        ${check("cs-mem-autoext", s.memAutoExtractOn !== false, "新回复自动提取标签摘要 (0 Token)")}
-        ${check("cs-lore-autopush", !!s.loreAutoPushOn, "AI 归纳后自动同步至世界书")}
-      </div>
-      <div class="cs-item" data-guide="story-raw-pool" style="margin-bottom:10px;background:var(--cs-bg)">
-        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
-          <strong>01 · 楼层原摘要池</strong>
-          <span class="cs-pill">共 ${rawList.length} 条 · 待汇总 ${pendRawCnt} 条</span>
-        </div>
-        <textarea id="cs-floor-summaries" style="min-height:130px" placeholder="点击下方「提取楼层原摘要」后，各楼层的摘要会保留在此…">${esc(floorSummariesText(rawList))}</textarea>
-        ${acts(
-          btn("mem-extract-tag", "提取楼层原摘要 (0 Token)") +
-          btn("mem-consolidate", `AI 归纳多层摘要${pendRawCnt ? ` (${pendRawCnt})` : ""}`, "soft") +
-          btn("mem-raw-save", "保存修改", "line")
-        )}
-      </div>
-      <div class="cs-item" data-guide="story-mem-box" style="margin-bottom:10px;background:var(--cs-bg)">
-        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
-          <strong>02 · 阶段归纳纪要</strong>
-          <span class="cs-pill">已归纳 ${st.memory.length} 条</span>
-        </div>
-        <textarea id="cs-memory" style="min-height:145px" placeholder="归纳后的精炼主线记忆将显示在此，可直接编辑…">${esc(memoryText(st.memory))}</textarea>
-        ${acts(
-          btn("mem-update", "从无标签正文补充总结", "soft") +
-          btn("mem-save", "保存修改", "line")
-        )}
-      </div>
-      <div class="cs-item" data-mod="lorePush" style="background:var(--cs-bg)">
-        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
-          <strong>03 · 同步至世界书</strong>
-          <span class="cs-muted">${st.lastLorePushAt ? `上次同步：${new Date(st.lastLorePushAt).toLocaleTimeString()}` : `可推送 ${sumCnt} 条纪要`}</span>
-        </div>
-        ${acts(
-          btn("pd-lore-sum-push", `总结待汇总摘要并写入世界书${pendRawCnt ? ` (${pendRawCnt})` : ""}`) +
-          btn("pd-lore-mem", "仅推送已总结纪要 (0 Token)", "soft")
-        )}
-      </div>`) + (typeof renderOmniMemoryLedgerCard === "function" ? renderOmniMemoryLedgerCard(true) : "");
-  }
-
-  const availWorlds = currentWorlds();
-  const wbOpts = [["", "自动（当前聊天世界书 > 角色主世界书）"], ...availWorlds.map(w => [w, `指定世界书：${w}`])];
-
-  const subNav = renderSubNavBar("pd-sub-story", storySubTab, [
-    ["mem", `剧情记忆${pendRawCnt ? ` (${pendRawCnt})` : ""}`],
-    ["dir", "骰子与前情"],
-    ["arc", "伏笔与知情"],
-  ]);
-
-  const loreStep3Html = `<div class="cs-item" data-mod="lorePush" style="margin-top:10px;background:var(--cs-bg);${F("lorePush") ? "" : "opacity:.78"}">
-    <div class="pd-mod-head">
-      <div>
-        <strong>③ 同步阶段纪要至酒馆原生世界书</strong>
-        <div class="cs-muted" style="margin-top:2px">仅将上方归纳去重后的精炼阶段纪要写入世界书，绝不裸推零散原摘要塞爆上下文</div>
-      </div>
-      ${pillSw("lorePush", "总结后推送剧情记忆至世界书")}
-    </div>
-    ${F("lorePush") ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--cs-border)">
-      <div class="cs-row" style="flex-wrap:wrap;margin-bottom:6px;font-size:11.5px;color:var(--cs-muted)">
-        <span>待汇总原摘要：<b>${pendRawCnt}</b> 条 · 可推送阶段纪要：<b>${sumCnt}</b> 条</span>
-        ${st.lastLorePushAt ? `<span>上次同步：${new Date(st.lastLorePushAt).toLocaleTimeString()}（${st.lastLorePushCount || 0} 条${st.lastLoreBook ? ` · ${esc(st.lastLoreBook)}` : ""}）</span>` : ""}
-      </div>
-      ${acts(
-        btn("pd-lore-sum-push", `总结待汇总摘要并写入世界书${pendRawCnt ? ` (${pendRawCnt}条待总结)` : ""}`) +
-        btn("pd-lore-mem", "仅推送已总结纪要 (0 Token)", "soft")
-      )}
-      <details class="pd-mini-drawer" style="margin-top:8px;background:var(--cs-panel)">
-        <summary style="cursor:pointer;font-size:11px;color:var(--cs-muted)">推送目标世界书、条目名称与常驻/触发位置设置（当前：${esc(s.loreTargetBook || "自动匹配")} · ${s.loreStrategy === "selective" ? "关键词触发" : "常驻注入"}）</summary>
-        <div class="cs-grid" style="margin-top:6px">
-          <div><label style="margin-top:2px">目标世界书</label><select id="pd-lore-book">${options(wbOpts, availWorlds.includes(s.loreTargetBook) ? s.loreTargetBook : "")}</select></div>
-          <div><label style="margin-top:2px">世界书条目注释名</label><input id="pd-lore-entry" type="text" value="${esc(s.loreEntryName || "[PlotDetector] 阶段剧情纪要")}"></div>
-        </div>
-        <div class="cs-grid">
-          <div><label>触发策略</label><select id="pd-lore-strat">${options([["constant","常驻注入（始终注入）"],["selective","关键词触发"]], s.loreStrategy || "constant")}</select></div>
-          <div><label>插入位置</label><select id="pd-lore-pos">${options([["before_character_definition","角色定义之前"],["after_character_definition","角色定义之后"],["at_depth","聊天历史指定深度 (@D)"]], s.lorePosType || "before_character_definition")}</select></div>
-        </div>
-        <div class="cs-grid"><div><label>插入深度 Depth（选 @D 时生效，0 ~ 999，默认 4）</label><input id="pd-lore-depth" type="number" min="0" max="999" value="${clamp(s.loreDepth, 0, 999, 4)}"></div><div><label>单条世界书最大字符上限（防截断）</label><input id="pd-lore-maxchars" type="number" min="2000" max="500000" value="${clamp(s.loreMaxChars, 2000, 500000, 50000)}"></div></div>
-        ${acts(btn("pd-lore-cfg-save", "保存世界书推送配置", "soft"))}
-      </details>
-    </div>` : ""}
-  </div>`;
-
-  let outHtml = subNav;
-  if (storySubTab === "mem" || storySubTab === "all") {
-    const memFlowHtml = old.memory().replace(`<div id="pd-story-lore-slot"></div>`, () => loreStep3Html);
-    const warnCard = modCard("warn", "生成前热区避雷预警注入", "每轮酒馆生成正文前，自动向底层注入近期刷屏套话与已演旧桥段避雷提醒", () => {
-      const h = o.recentHotspots(lastAssistantId());
-      const avoidTerms = [...h.words.slice(0, 8), ...h.patterns.slice(0, 3), ...h.openings.slice(0, 3)].map(x => `${x[0]}(×${x[1]})`);
-      const tropes = (st.memory || []).filter(e => e.type === "桥段").slice(-6).map(e => e.text);
-      return `<div class="cs-item" style="background:var(--cs-bg);padding:10px 12px;font-size:11.5px;line-height:1.6">
-        <div><b>下一轮即将预警规避的高频词/句式/句首：</b>${esc(avoidTerms.join("、") || "近期文笔清爽，暂无超标重复项")}</div>
-        <div style="margin-top:4px"><b>下一轮避免重演的旧「桥段」记忆：</b>${esc(tropes.join("；") || "暂无已归档的旧桥段条目")}</div>
-      </div>`;
-    });
-    outHtml += memFlowHtml + warnCard;
-  }
-  if (storySubTab === "dir" || storySubTab === "all") {
-    const diceCard = modCard("dice", "剧情骰子轮盘", "六大导演基调倾向 + 满意项锁定重摇 + 下一轮剧情走向一次性装载舱", () => renderStoryToolModule("dice"));
-    const recapCard = modCard("recap", "前情提要书签导读笺", "三档篇幅 +「前情脉络 / 当下定格 / 未决悬念」三段式定格，支持复制或下轮唤醒", () => renderStoryToolModule("recap"));
-    outHtml += diceCard + recapCard;
-  }
-  if (storySubTab === "arc" || storySubTab === "all") {
-    const scanStatus = `<div class="cs-item" style="margin:8px 0;background:var(--cs-bg)"><div class="cs-row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>正文自动追踪：</b>${s.autoStoryScan === false ? "已关闭" : "已开启"}<div class="cs-muted" style="margin-top:3px">主 API 生成正文时同步更新伏笔账本与知情矩阵；完成后仅解析并保存元数据，不额外调用 AI。</div>${st.autoStoryScanAt ? `<div class="cs-muted" style="margin-top:3px">最近一次主 API 同步：#${Number(st.autoStoryScanFloor ?? -1)} 楼 · ${esc(new Date(st.autoStoryScanAt).toLocaleString())}</div>` : `<div class="cs-muted" style="margin-top:3px">尚无成功扫描记录</div>`}</div>${acts(btn("pd-story-auto-toggle", s.autoStoryScan === false ? "开启自动追踪" : "关闭自动追踪", "soft"))}</div></div>`;
-    const foreCard = modCard("fore", "伏笔账本台账", "随正文生成自动识别新伏笔、追踪回收状态与埋设楼层；支持手动复扫与编辑", () => renderStoryToolModule("fore"));
-    const knowCard = modCard("know", "知情矩阵看板", "随正文生成自动更新人物知情边界，区分已知、未知与信息来源，减少角色越权知情", () => renderStoryToolModule("know"));
-    outHtml += scanStatus + foreCard + knowCard;
-  }
-  return outHtml;
-};
 VIEWS.role = () => {
   const st = chatState();
   const lastChk = st.lastStealCheck;
@@ -17004,7 +15738,6 @@ Object.assign(ACTIONS, {
     saveData(); renderTab(); applyTheme();
     toast("已清除外部 CSS 皮肤覆盖", "info");
   },
-  "pd-png-export"() { return exportRecipePng(); },
   "pd-liveban-save"() {
     const s = data.settings;
     if (q("#pd-ban-preinj")) s.banPreInjectOn = q("#pd-ban-preinj").checked;
@@ -18204,15 +16937,6 @@ openStudio = function() {
       } else toast("未识别到有效的人设文本", "warning");
       return;
     }
-    if (el.id === "pd-png-file") {
-      e.stopImmediatePropagation();
-      for (const f of files) {
-        try { await importRecipePngFile(f); }
-        catch (err) { console.error("[Plot detector] PNG 配方解析失败", err); toast(err.message || "PNG 配方解析失败", "error"); }
-      }
-      el.value = "";
-      return;
-    }
   }, true);
 };
 
@@ -18960,43 +17684,7 @@ function isBondPresentInRecentScene(bond, recentProse = "", mainChar = currentCh
   return roles.some(r => (mainChar && r.includes(mainChar)) || (recentProse && recentProse.includes(r)));
 }
 
-function buildPresenceAwareLedgerPrompt(currentFloorBound = Infinity) {
-  const st = ensureOmniMemoryLedger(), s = data.settings;
-  if (!s.memoryOn || s.memPreInjectLedger === false) return "";
-  const lastId = Number.isFinite(currentFloorBound) ? currentFloorBound - 1 : tryCall(() => getLastMessageId(), -1);
-  const winSize = s.memSkipRecentWindow !== false ? clamp(s.contextMessages, 1, 500, 12) : 0;
-  const cutoffFloor = Math.max(0, lastId - winSize + 1);
-  const recentProse = getRecentSceneProseForPresence(lastId);
-  const mainChar = currentCharacter();
-
-  const sections = [];
-  if (st.storyClock) sections.push(`【当前剧情时间刻度】${st.storyClock}`);
-  if (st.epochSummaries.length) {
-    sections.push(`【远期卷宗总纲】\n` + st.epochSummaries.slice(-10).map(e => `• [#${e.span}楼] ${e.text}`).join("\n"));
-  }
-  const activeStageList = (st.memory || []).filter(e =>
-    e && e.type !== "桥段" && !e.compacted && (winSize === 0 || (e.floor ?? 0) < cutoffFloor)
-  );
-  if (activeStageList.length) {
-    sections.push(`【中期阶段纪要（已自动跳过近 ${winSize} 楼滑窗重叠内容）】\n${tailLinesWithinBudget(memoryText(activeStageList), 4200)}`);
-  }
-  const ledgerEntries = Object.entries(st.stateLedger || {});
-  if (ledgerEntries.length) {
-    const stateLines = ledgerEntries.slice(-28).map(([k, v]) => `${k}：${v.val}`);
-    sections.push(`【当前客观状态账本（伤势/持有物/方位/关键状态，严禁吃书）】\n${stateLines.join(" ｜ ")}`);
-  }
-  if (st.bondGraph.length) {
-    const activeBonds = st.bondGraph.filter(b => isBondPresentInRecentScene(b, recentProse, mainChar));
-    const picked = (activeBonds.length ? activeBonds : st.bondGraph).slice(-8);
-    sections.push(`【在场人物羁绊】\n` + picked.map(b =>
-      `• ${b.pair}：${b.stage}${b.knot ? `（心结：${b.knot}）` : ""}${b.pact ? `［约定：${b.pact}］` : ""}`
-    ).join("\n"));
-  }
-  return sections.length
-    ? `[叙事长期记忆与连续性账本（仅作幕后事实约束，严禁在正文中输出账本格式）]\n${sections.join("\n\n")}`
-    : "";
-}
-
+let buildPresenceAwareLedgerPrompt = () => "";
 function syncOmniLedgerFromDom() {
   if (!modalNode || !q('[data-guide="story-omni-ledger"]')) return;
   const st = ensureOmniMemoryLedger(), s = data.settings;
@@ -19051,125 +17739,7 @@ function syncOmniLedgerFromDom() {
   if (q("#pd-omni-macro-det")) omniMacroDrawerOpen = q("#pd-omni-macro-det").open;
 }
 
-function renderOmniMemoryLedgerCard(simple = false) {
-  const st = ensureOmniMemoryLedger(), s = data.settings;
-  const ledgerEntries = Object.entries(st.stateLedger || {});
-  const stateText = ledgerEntries.map(([k, v]) => `${k} = ${v.val}`).join("\n");
-  const bondsText = (st.bondGraph || []).map(b => `${b.pair} | ${b.stage || ""} | ${b.knot || ""} | ${b.pact || ""}`).join("\n");
-  const activeStageCnt = (st.memory || []).filter(e => e && e.type !== "桥段" && !e.compacted).length;
-  const recentProse = getRecentSceneProseForPresence();
-  const mainChar = currentCharacter();
-  const activeBondCnt = (st.bondGraph || []).filter(b => isBondPresentInRecentScene(b, recentProse, mainChar)).length;
-  const snaps = st.stateSnapshots || [];
-
-  const snapOpts = snaps.length
-    ? [["", `回滚账本至历史楼层快照（已留档 ${snaps.length} 个节点）…`], ...snaps.slice().reverse().map(sn => [String(sn.floor), `回滚至 #${sn.floor} 楼快照${sn.storyClock ? `（${sn.storyClock}）` : ""}`])]
-    : [];
-
-  if (simple) {
-    return card("四维叙事账本", `<div data-guide="story-omni-ledger">
-      <p class="cs-muted" style="margin:0 0 8px">随主模型同次生成自动增量维护客观状态与人物羁绊（0 额外请求），删楼自动按水位线回滚，生成前自动跳过近楼滑窗重叠记忆。</p>
-      <div class="cs-row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <span class="cs-muted" style="white-space:nowrap">当前剧情时间：</span>
-        <input id="pd-omni-clock" type="text" value="${esc(st.storyClock || "")}" placeholder="如：天宝三载秋·戌时 / 第三日傍晚（自动嗅探或手填）" style="flex:1;min-width:170px;padding:6px 10px">
-      </div>
-      <div style="padding:8px 10px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border);margin-bottom:8px">
-        ${check("pd-omni-preinj", s.memPreInjectLedger !== false, "生成前动态挂载四维账本（仅激活当前在场人物羁绊，不在场自动休眠）")}
-        ${check("pd-omni-skipwin", s.memSkipRecentWindow !== false, `滑窗排重（自动跳过已在近 ${clamp(s.contextMessages, 1, 500, 12)} 楼上下文中的记忆防复读）`)}
-        ${check("pd-omni-onlyai", s.memOnlyAiProse !== false, "总结时仅提取 AI 正文（过滤玩家楼层指令噪音）")}
-      </div>
-      <div class="cs-grid">
-        <div>
-          <label style="margin-top:2px">客观状态账本（每行：主体.属性 = 当前值）</label>
-          <textarea id="pd-omni-state-box" style="min-height:92px" placeholder="">${esc(stateText)}</textarea>
-        </div>
-        <div>
-          <label style="margin-top:2px">人物羁绊（角色A & 角色B | 定位 | 心结 | 约定）</label>
-          <textarea id="pd-omni-bonds-box" style="min-height:92px" placeholder="">${esc(bondsText)}</textarea>
-        </div>
-      </div>
-      ${acts(
-        btn("pd-omni-save", "保存四维账本") +
-        (activeStageCnt >= 3 ? btn("pd-omni-compact", `凝练远期卷宗 (${activeStageCnt}条待归卷)`, "soft") : "")
-      )}
-    </div>`);
-  }
-
-  return card("四维叙事账本", `<div data-guide="story-omni-ledger">
-    <p class="cs-muted" style="margin:0 0 8px">随主 API 同次元数据零额外请求增量更新，删楼/切 Swipe 自动按楼层水位线回滚状态，杜绝巨型表格吞噬 Token 与已删楼层“幽灵记忆”。</p>
-    <div class="cs-row" style="flex-wrap:wrap;gap:8px;padding:8px 11px;border-radius:11px;background:var(--cs-bg);border:1px solid var(--cs-border);margin-bottom:10px">
-      <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:210px">
-        <span class="cs-muted" style="white-space:nowrap;font-weight:600">剧情时间刻度</span>
-        <input id="pd-omni-clock" type="text" value="${esc(st.storyClock || "")}" placeholder="如：贞观三年冬·子时（随正文自动提取或手动锚定）" style="padding:5px 9px;font-size:11.5px">
-      </div>
-      <span class="cs-pill">卷宗 ${st.epochSummaries.length} · 状态 ${ledgerEntries.length} · 羁绊 ${activeBondCnt}/${st.bondGraph.length} 在场</span>
-    </div>
-
-    <div style="padding:8px 11px;border-radius:10px;background:var(--cs-bg);border:1px solid var(--cs-border);margin-bottom:10px;display:flex;flex-direction:column;gap:4px">
-      ${check("pd-omni-preinj", s.memPreInjectLedger !== false, `<b>生成前动态挂载四维记忆账本</b>（按深度 @D=${clamp(s.loreDepth, 0, 999, 4)} 注入时间刻度、远期卷宗、状态账本与当前在场人物羁绊）`)}
-      ${check("pd-omni-skipwin", s.memSkipRecentWindow !== false, `<b>滑窗重叠排重</b>（注入时自动跳过最近 ${clamp(s.contextMessages, 1, 500, 12)} 楼聊天窗口内已存在的近楼纪要，避免双重复读）`)}
-      ${check("pd-omni-onlyai", s.memOnlyAiProse !== false, "<b>纯净 AI 正文总结过滤</b>（无标签正文总结时排除玩家发送的 User 楼层，防止括号导演指令污染事实库）")}
-      ${check("pd-omni-loreinc", s.loreIncludeLedger !== false, "推送世界书时一并写入远期卷宗、时间刻度、客观状态与人物羁绊")}
-    </div>
-
-    <div class="cs-item" style="margin-bottom:10px;background:var(--cs-bg)">
-      <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
-        <strong>① 远期卷宗总纲（防百楼阶段总结膨胀）</strong>
-        <div style="display:flex;align-items:center;gap:6px">
-          <span class="cs-muted">活跃纪要满</span>
-          <input id="pd-omni-epochevery" type="number" min="4" max="120" value="${clamp(s.memEpochEvery, 4, 120, 18)}" style="width:64px;padding:3px 6px;text-align:center">
-          <span class="cs-muted">条自动升维归卷（当前待归卷 ${activeStageCnt} 条）</span>
-        </div>
-      </div>
-      <textarea id="pd-omni-epochs" style="min-height:84px" placeholder="当上方阶段总结累积满阈值后，将自动高度凝练为不可逆的远期卷宗总纲（格式：[起~止楼] 卷宗定论）…">${esc(formatEpochSummariesBox(st.epochSummaries))}</textarea>
-      ${acts(
-        btn("pd-omni-compact", `立即将活跃阶段纪要凝练为远期卷宗 (${activeStageCnt}条)`, "soft") +
-        (st.epochSummaries.length ? btn("pd-omni-epoch-clear", "清空卷宗并释放归卷标记", "line") : "")
-      )}
-    </div>
-
-    <div class="cs-grid">
-      <div class="cs-item" style="background:var(--cs-bg)">
-        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
-          <strong>② 客观状态变更账本（防吃书）</strong>
-          <span class="cs-pill">${ledgerEntries.length} 项生效中</span>
-        </div>
-        <p class="cs-muted" style="margin:0 0 5px">每行一条 <code>主体.属性 = 当前值</code>（伤势/持有物/方位/契约），无宽表格式噪音。</p>
-        <textarea id="pd-omni-state-box" style="min-height:125px" placeholder="">${esc(stateText)}</textarea>
-      </div>
-      <div class="cs-item" style="background:var(--cs-bg)">
-        <div class="cs-row" style="flex-wrap:wrap;margin-bottom:4px">
-          <strong>③ 在场感知人物羁绊</strong>
-          <span class="cs-pill">在场激活 ${activeBondCnt} / 共 ${st.bondGraph.length} 组</span>
-        </div>
-        <p class="cs-muted" style="margin:0 0 5px">每行 <code>角色A & 角色B | 关系定位 | 心结张力 | 约定</code>，不在场角色自动休眠省流。</p>
-        <textarea id="pd-omni-bonds-box" style="min-height:125px" placeholder="">${esc(bondsText)}</textarea>
-      </div>
-    </div>
-
-    ${snapOpts.length ? `<div class="cs-row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
-      <select id="pd-omni-snap-pick" style="flex:1;min-width:210px;margin:0;padding:6px 10px;font-size:11.5px">${options(snapOpts, "")}</select>
-      ${btn("pd-omni-rollback", "回滚状态与羁绊至此快照", "line")}
-    </div>` : ""}
-
-    ${acts(
-      btn("pd-omni-save", "保存四维账本修改") +
-      btn("pd-omni-ai-extract", "从近期正文 AI 盘点状态与羁绊", "soft")
-    )}
-
-    <details id="pd-omni-macro-det" class="pd-mini-drawer" style="margin-top:8px;background:var(--cs-panel)" ${omniMacroDrawerOpen ? "open" : ""}>
-      <summary style="cursor:pointer;font-size:11.5px;color:var(--cs-muted);font-weight:600">动态模板宏 {{pdMem::...}} 与跨插件只读协议速查</summary>
-      <div class="cs-muted" style="margin-top:6px;line-height:1.7;font-size:11.3px">
-        <div>可在任意酒馆预设、世界书条目或角色卡描述中直接嵌入以下动态宏（实时读取本账本，0 额外请求）：</div>
-        <div>• <code>{{pdMem::all}}</code> —— 完整挂载「时间刻度 + 远期卷宗 + 滑窗外阶段纪要 + 状态账本 + 在场人物羁绊」</div>
-        <div>• <code>{{pdMem::时间}}</code> / <code>{{pdMem::卷宗}}</code> / <code>{{pdMem::状态}}</code> / <code>{{pdMem::羁绊}}</code> —— 按维度单独读取</div>
-        <div>• <code>{{pdMem::状态.主角}}</code> / <code>{{pdMem::羁绊.角色名}}</code> —— 点号路径定向抽取指定主体状态或人物羁绊</div>
-        <div>• 外部脚本只读总线：<code>window.PlotDetectorMemory.getSnapshot()</code> / <code>getVar("状态.主角")</code> / <code>queryRecall("线索词", 5)</code></div>
-      </div>
-    </details>
-  </div>`);
-}
-
+let renderOmniMemoryLedgerCard = () => "";
 function resolvePdMemoryMacroPath(pathExpr = "") {
   const st = ensureOmniMemoryLedger();
   const p = String(pathExpr || "").trim();
@@ -19241,28 +17811,6 @@ Object.assign(ACTIONS, {
     saveData();
     renderTab();
     toast("四维叙事账本与防污染设置已保存", "success");
-  },
-  "pd-omni-compact"() {
-    syncOmniLedgerFromDom();
-    const st = ensureOmniMemoryLedger();
-    const activeCnt = (st.memory || []).filter(e => e && e.type !== "桥段" && !e.compacted).length;
-    if (activeCnt < 3) return toast("当前未归卷的阶段纪要不足 3 条，暂无需升维压缩", "info");
-    toast(`正在将 ${activeCnt} 条阶段纪要升维凝练为远期卷宗…`, "info");
-    enqueue("凝练远期卷宗", async () => {
-      const added = await compactStageToEpochSummary(true);
-      if (modalNode && activeTab === "story") renderTab();
-      toast(added ? `已凝练新增 ${added} 条远期卷宗总纲` : "未生成新的卷宗条目", added ? "success" : "info");
-    });
-  },
-  "pd-omni-epoch-clear"() {
-    if (!UI_DOC.defaultView.confirm("确定清空远期卷宗总纲，并将阶段总结中的「[已归卷]」条目重新释放为活跃阶段纪要吗？")) return;
-    syncOmniLedgerFromDom();
-    const st = ensureOmniMemoryLedger();
-    st.epochSummaries = [];
-    (st.memory || []).forEach(e => { if (e) delete e.compacted; });
-    saveData();
-    renderTab();
-    toast("已清空卷宗并恢复全部阶段纪要为活跃状态", "info");
   },
   "pd-omni-rollback"() {
     const pickVal = q("#pd-omni-snap-pick")?.value;
@@ -20842,28 +19390,6 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
 ]`;
   };
 
-  buildXiaoyiCoGenPrompt = function () {
-    const s = data.settings;
-    const xyName = getXiaoyiName();
-    const modeKey = s.xiaoyiMode || "roast";
-    const modeObj = XIAOYI_MODES.find(m => m[0] === modeKey) || XIAOYI_MODES[0];
-    const customRule = String(s.xiaoyiPrompt || "").trim();
-    const dens = s.xiaoyiDensity || "pick";
-    const densDesc = dens === "single"
-      ? "挑选最点睛的 1 个正文自然段"
-      : dens === "rich"
-        ? "挑选最值得品评的 3~5 个不同正文自然段"
-        : "挑选最值得落笔的 2~3 个不同正文自然段";
-    const personaText = modeKey === "custom"
-      ? (customRule || "以自然鲜活、有灵气的单人伴读视角写下简短随笔。")
-      : (modeObj[2] + (customRule ? ` 补充偏好：${customRule}` : ""));
-    return `[伴读随笔隐形同次穿插协议（与本轮正文同次输出）]
-请正常撰写完整的小说正文（保持原有叙事篇幅、文风与节奏不变，切勿因附带随笔而压缩正文）。在输出正文自然段的过程中，请同时以唯一单人伴读人「${xyName}」的身份，${densDesc}，直接在该自然段句末紧跟（或换行紧跟）输出一条隐形 HTML 注释格式的随笔标记，随后继续写下一段正文：
-<!--XY:该段被你盯上的原文精确短句(6~20字)|${xyName}的单人随笔内容(18~65字)-->
-【${xyName}口吻：${modeObj[1]}】${personaText}
-【硬性边界】1. 全程仅限「${xyName}」单人发言（严禁多人网友弹幕、盖楼、营养液/按头/kswl/哈哈哈哈等水词）；2. 严禁使用任何 Emoji 表情符号；3. 随笔内勿写“-->”，不复述段落大意，直击人物潜台词、言行反差或细节留白；4. 注释标记仅放在正文自然段末尾，严禁放入 <thinking> 思维链、摘要块或状态栏内部。`;
-  };
-
   const _extractInlineXiaoyi0 = extractInlineXiaoyiFromRawText;
   extractInlineXiaoyiFromRawText = function (rawText, xyName = getXiaoyiName()) {
     const src = String(rawText ?? "");
@@ -21083,15 +19609,6 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
           insertAfterEl.insertAdjacentElement("afterend", drawer);
           insertAfterEl = drawer;
         }
-      } else if (paraTrigOn) {
-        const addBtn = UI_DOC.createElement("button");
-        addBtn.type = "button";
-        addBtn.className = "pd-xy-para-add";
-        addBtn.dataset.pdInst = PD_INSTANCE_ID;
-        addBtn.dataset.xyParaOpen = `${id}:${dp.pIdx}`;
-        addBtn.title = `唤起${curXyName}随笔，或写下你的读书随笔`;
-        addBtn.textContent = "评";
-        dp.el.appendChild(addBtn);
       }
 
       if (xyComposerTarget && xyComposerTarget.floorId === id && xyComposerTarget.pIdx === dp.pIdx) {
@@ -22605,14 +21122,6 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
     }
   }
 
-  // 移除旧版未折叠的 #pd-sel-pop 与旧事件监听，绑定全新主题跟随可折叠悬浮栏
-  UI_DOC.getElementById("pd-sel-pop")?.remove();
-  try {
-    UI_DOC.removeEventListener("mouseup", onHostSelectionCheck);
-    UI_DOC.removeEventListener("touchend", onHostSelectionCheck);
-    UI_DOC.removeEventListener("selectionchange", onHostSelectionChange);
-  } catch {}
-
   ensureSelPop = function () {
     if (!isScriptAlive()) { cleanupPdInstance(); return null; }
     let pop = UI_DOC.getElementById("pd-sel-pop");
@@ -23205,21 +21714,4 @@ ${(modeKey !== "custom" && customRule) ? `【附加人设与偏好要求】\n${c
   syncXiaoyiPreGenInjection();
   scheduleHudRefresh();
 })();
-/* Plot detector (v2.0.5) — Host Extension Menu Styling */
-#pd-ext-menu-item {
-  align-items: center;
-}
-#pd-ext-settings-drawer .menu_button {
-  cursor: pointer;
-}
-#pd-ext-master-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  margin-bottom: 8px;
-  border-radius: 8px;
-  border: 1px solid rgba(140, 133, 126, 0.28);
-}
 })();

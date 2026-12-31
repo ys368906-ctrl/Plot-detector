@@ -1,17 +1,7 @@
-/* Plot detector (v2.0.5) — Host Extension Menu Styling */
+/* Plot detector (v2.2.0) — Host Extension Menu Styling */
 #pd-ext-menu-item {
   align-items: center;
 }
 #pd-ext-settings-drawer .menu_button {
   cursor: pointer;
-}
-#pd-ext-master-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  margin-bottom: 8px;
-  border-radius: 8px;
-  border: 1px solid rgba(140, 133, 126, 0.28);
 }
